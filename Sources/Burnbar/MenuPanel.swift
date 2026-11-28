@@ -16,8 +16,19 @@ struct PanelModel {
         var warning: String?
     }
 
+    /// Minute-by-minute chart of the current 5-hour window, under the Session gauge.
+    struct SessionChart {
+        var timeline: Timeline
+        var domain: ClosedRange<Date>
+        /// "flat at 39% for 9 m".
+        var status: String
+        var startLabel: String
+        var endLabel: String
+    }
+
     var banner: (title: String, body: String)?
     var session: Gauge?
+    var sessionChart: SessionChart?
     var week: Gauge?
     var others: [(name: String, detail: String)] = []
     var surfaces: String?
@@ -30,6 +41,8 @@ struct PanelModel {
 struct PanelInputs {
     var usage: Usage?
     var samples: [Sample]
+    /// Off when the user turned the timeline off.
+    var showSessionChart = true
     var lastError: String?
     var signedOutReason: String?
     var stale = false
@@ -64,6 +77,19 @@ extension PanelModel {
                               level: Risk.sessionLevel(u.session.percent), marker: nil,
                               resetLine: resetLine(u.session), paceLine: nil, paceLevel: nil,
                               warning: warning(.session, u.session))
+
+            let window = Timeline.sessionWindow(reset: u.session.resetsAt, now: now)
+            let timeline = Timeline.build(samples, from: window.lowerBound, to: min(now, window.upperBound))
+            if i.showSessionChart, let last = timeline.stretches.last {
+                let open = window.upperBound > now
+                m.sessionChart = .init(
+                    timeline: timeline, domain: window,
+                    status: last.ongoing
+                        ? "\(last.isIdle ? "idle" : "flat at \(Format.percent(last.percent))") for \(Format.duration(last.duration))"
+                        : "no readings since \(TimelineChart.time(last.end))",
+                    startLabel: TimelineChart.time(window.lowerBound),
+                    endLabel: open ? "resets \(TimelineChart.time(window.upperBound))" : "now")
+            }
 
             let pace = Risk.weekPace(u.week, at: u.fetchedAt)
             var paceLine: String
@@ -138,7 +164,12 @@ struct MenuPanel: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if let g = model.session { GaugeView(gauge: g, stale: model.stale) }
+            if let g = model.session {
+                VStack(alignment: .leading, spacing: 8) {
+                    GaugeView(gauge: g, stale: model.stale)
+                    if let c = model.sessionChart { SessionChartView(chart: c) }
+                }
+            }
             if let g = model.week { GaugeView(gauge: g, stale: model.stale) }
 
             if !model.others.isEmpty {
@@ -169,6 +200,35 @@ struct MenuPanel: View {
         .padding(.top, 8)
         .padding(.bottom, 6)
         .frame(width: 300, alignment: .leading)
+    }
+}
+
+/// The current session window, minute by minute (Usage Timeline… has the full view).
+private struct SessionChartView: View {
+    let chart: PanelModel.SessionChart
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("This session")
+                Spacer()
+                Text(chart.status).monospacedDigit()
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+
+            TimelineChart(timeline: chart.timeline, domain: chart.domain, compact: true)
+                .frame(height: 40)
+
+            HStack {
+                Text(chart.startLabel)
+                Spacer()
+                Text(chart.endLabel)
+            }
+            .font(.system(size: 10)).monospacedDigit()
+            .foregroundStyle(.tertiary)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

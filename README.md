@@ -32,6 +32,10 @@ hit the limit before it resets.
   reset. Based on your recent usage (last hour for session, last 6 h for the week).
 - **Dropdown details:** exact reset times, weekly pace against an even-pace marker, per-model
   weekly limits, which surfaces (Claude Code, chats, …) used the weekly limit, last update.
+- **Usage timeline:** session usage minute by minute: the exact minute it jumped, how long it
+  held, when it reset and how long it sat idle, as a chart and a table (Usage Timeline…, ⌘T). The
+  menu shows the current session window as a small chart. Reads every minute by default
+  (or every 5 minutes, or off).
 - **Battery-friendly refresh:** every 5 min on power and 15 min on battery (2 and 5 min when the
   session is at 80 % or more). Pauses while asleep or locked; countdowns tick locally.
 - **Honest when stale:** if a fetch fails, values stay but turn grey and the dropdown shows their
@@ -113,8 +117,9 @@ Remove it from System Settings › General › Login Items if it's still listed.
 - Reads one Keychain item (Claude Code's sign-in) and talks to one host, `api.anthropic.com`. When
   that sign-in has expired it runs your installed `claude` command, which contacts Anthropic itself
   to renew it.
-- Stores the last 48 h of usage readings in `~/Library/Application Support/Burnbar/samples.json` to
-  estimate your burn rate, and its settings in `com.burnbar.Burnbar` preferences.
+- Stores 30 days of usage readings in `~/Library/Application Support/Burnbar/usage-log.csv` (one
+  line per reading) for the burn-rate estimate and the timeline, and its settings in
+  `com.burnbar.Burnbar` preferences.
 - No analytics, no telemetry, no other network access. The token is never logged.
 
 ## Customising

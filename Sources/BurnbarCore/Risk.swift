@@ -127,6 +127,14 @@ public enum Format {
         return unit(m, "m")
     }
 
+    /// A length of time in the countdown style: "42 m", "2 h 8 m", "1 d 13 h"; "<1 m" under 30 s.
+    public static func duration(_ seconds: TimeInterval) -> String {
+        guard seconds.isFinite else { return "–" }
+        guard seconds >= 30 else { return "<1\u{202F}m" }
+        let zero = Date(timeIntervalSince1970: 0)
+        return countdown(to: zero.addingTimeInterval(seconds), from: zero)
+    }
+
     public static func percent(_ p: Double) -> String {
         guard p.isFinite else { return "–%" }
         return "\(Int(min(9999, max(-9999, p)).rounded()))%"

@@ -31,8 +31,10 @@ they are recorded here so they aren't tried again.
 ## 2. Refresh policy
 
 - On power 5 min (2 min if session ≥ 80 %); on battery 15 min (5 min if ≥ 80 %). Weekly usage never
-  affects the interval.
-- Paused while asleep, screen-locked, or the user session is switched out; fetch ~3 s after
+  affects the interval. The usage timeline (§12) can add readings in between; each one also updates
+  the bar.
+- Paused while asleep, screen-locked (unless the timeline is on, §12), or the user session is
+  switched out; fetch ~3 s after
   wake/unlock. A pending wake fetch isn't pushed back by a power-source change (code review).
 - Fetch once ~10 s after a reset time passes. Timers carry 10 % tolerance (≤ 60 s). Countdowns
   redraw on minute boundaries with no network.
@@ -55,8 +57,9 @@ they are recorded here so they aren't tried again.
   thresholds apply to the raw %.
 - **"At this rate you'll hit the limit ~Fri 9 PM":** shown only if the forecast lands before the
   reset. The rate comes from stored samples (last 1 h for session, 6 h for week), falling back to
-  the since-reset average until enough samples exist. Samples are kept 48 h in
-  `~/Library/Application Support/Burnbar/samples.json`.
+  the since-reset average until enough samples exist. Every reading is appended to
+  `~/Library/Application Support/Burnbar/usage-log.csv` (kept 30 days); the last 48 h are held in
+  memory. Older versions kept 48 h in `samples.json`, which is imported once on upgrade.
 - The 80 / 100 % pace thresholds are an initial choice and haven't been tuned against real use.
 
 ## 4. Countdown format
@@ -197,3 +200,20 @@ it inside a grey rounded square because it isn't made with Icon Composer (which 
 Not verified on real hardware or live: the post-reset fetch, a real HTTP 429, the 2-minute interval
 at ≥ 80 %, greying after a real failed fetch, notification delivery, and the end padding of the
 other-screens pill after the gap change in §6.6.
+
+## 12. Usage timeline
+
+Requirements and mocks: [PRD-usage-timeline.md](PRD-usage-timeline.md). Asked for: the exact
+minute session usage jumped, how long it stayed flat, when it reset and how long it sat at 0 %.
+
+| Decision | Why / evidence |
+|---|---|
+| **Timeline readings every minute by default; 1 or 5 min, or off** (menu › Timeline Readings, or the window's footer) | A jump can only be placed to the minute with a reading every minute. 10 min or slower was left out: on power the bar already reads every 5 min, so it would add nothing. |
+| The bar keeps its own schedule (§2); the fetch interval is the shorter of the two, and every reading updates both | No reason to fetch twice. The menu and the window both say the bar's schedule is separate. |
+| Cost of every-minute readings | 1,440 calls a day to the undocumented endpoint (bar alone: 96–720). A 429 uses the existing back-off and greys the bar. Not yet seen live. |
+| Readings continue while the screen is locked when the timeline is on | Agents keep using the session while you're away. Sleep still pauses everything. |
+| Append-only CSV (`usage-log.csv`, UTC ISO-8601, one ~90-byte line per reading), 30 days | Rewriting a JSON history every minute would have meant ~1 MB per write. The CSV is readable as is. Compacted at launch and once a day. |
+| A change is placed at the first reading that shows it; readings > 150 s apart are a gap | With 60 s readings and ≤ 6 s timer tolerance, gaps mean asleep, offline or rate-limited. A change after a gap is shown as "between A and B", and gap time counts as neither active nor idle. |
+| Step chart (session line with soft fill), flat stretches labelled with level and duration, hover for exact minute, a table of every stretch | The user picked mock style A and wanted B's labels as well. |
+| Orange session line, separate from the green/amber/red risk colours | It shows an amount over time, not a risk level. |
+| The menu shows the current 5-hour window (start to reset), not "the last 5 hours" | A reset can't fall in the middle of the current session. |

@@ -11,7 +11,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu()
     private let panelHost = NSHostingView(rootView: MenuPanel(model: PanelModel(footer: "", footerIsError: false, stale: true)))
     private let client = UsageClient()
-    private let store = SampleStore(url: SampleStore.defaultURL())
+    private let store = SampleStore(url: SampleStore.defaultURL(), legacyURL: SampleStore.legacyURL())
+    private lazy var timelineModel = TimelineModel(store: store)
+    private var timelineWindow: NSWindow?
     private let notifier = Notifier()
     private let defaults = UserDefaults.standard
 
@@ -35,13 +37,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var sessionInactive = false
     private var onAC = true
     private var menuOpen = false
-    private var paused: Bool { asleep || screenLocked || sessionInactive }
+    /// With the timeline on, readings continue while the screen is locked: agents keep using the
+    /// session while you're away, and the timeline should show it (DECISIONS §12).
+    private var paused: Bool { asleep || sessionInactive || (screenLocked && !appliedTimeline.enabled) }
+    /// Timeline settings as last applied, to notice changes made in the timeline window.
+    private var appliedTimeline = (enabled: TimelineSettings.enabled, interval: TimelineSettings.interval)
 
     private var fetchTimer: Timer?
     private var nextFetchAt: Date?
     private var tickTimer: Timer?
 
     // Static menu items
+    private let timelineItem = NSMenuItem(title: "Usage Timeline…", action: #selector(openTimeline), keyEquivalent: "t")
+    private let readingsItem = NSMenuItem(title: "Timeline Readings", action: nil, keyEquivalent: "")
+    private let readingsOffItem = NSMenuItem(title: "Off", action: #selector(setReadings(_:)), keyEquivalent: "")
+    private let readingsMinuteItem = NSMenuItem(title: "Every Minute", action: #selector(setReadings(_:)), keyEquivalent: "")
+    private let readingsFiveItem = NSMenuItem(title: "Every 5 Minutes", action: #selector(setReadings(_:)), keyEquivalent: "")
     private let refreshItem = NSMenuItem(title: "Refresh Now", action: #selector(refreshNow), keyEquivalent: "r")
     private let notifyItem = NSMenuItem(title: "Notify Near Limits", action: #selector(toggleNotify), keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
@@ -63,6 +74,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.statusView.coloursChanged()
+                self?.timelineSettingsChanged()
                 self?.render()
             }
         }
@@ -92,11 +104,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Refresh policy
 
-    /// On AC: 5 min (2 min when the session is ≥ 80 %). On battery: 15 min (5 min when ≥ 80 %).
-    /// Weekly usage deliberately has no effect.
-    private var refreshInterval: TimeInterval {
+    /// The menu bar's own schedule: on AC 5 min (2 min when the session is ≥ 80 %), on battery 15 min
+    /// (5 min when ≥ 80 %). Weekly usage deliberately has no effect.
+    private var barInterval: TimeInterval {
         let hot = (usage?.session.percent ?? 0) >= 80
         return onAC ? (hot ? 120 : 300) : (hot ? 300 : 900)
+    }
+
+    /// The timeline adds readings between the bar's own when its interval is shorter (every minute
+    /// by default); every reading updates both. Off: the bar's schedule alone (DECISIONS §12).
+    private var refreshInterval: TimeInterval {
+        appliedTimeline.enabled ? min(barInterval, TimeInterval(appliedTimeline.interval)) : barInterval
     }
 
     private func scheduleNext() {
@@ -180,6 +198,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             rateLimitCount = 0
             rateLimitedUntil = nil
             store.append(u)
+            timelineModel.append(Sample(u))
             notifier.check(u)
             Log.app.notice("ok session=\(u.session.percent) week=\(u.week.percent)")
         case .signedOut(let reason):
@@ -285,7 +304,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         tickTimer?.invalidate()
         let next = Date(timeIntervalSinceReferenceDate: (floor(Date().timeIntervalSinceReferenceDate / 60) + 1) * 60)
         let t = Timer(fire: next, interval: 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.render() }
+            MainActor.assumeIsolated {
+                self?.render()
+                self?.timelineModel.tick()
+            }
         }
         t.tolerance = 2
         RunLoop.main.add(t, forMode: .common)
@@ -330,6 +352,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panelItem.view = panelHost
         menu.addItem(panelItem)
         menu.addItem(.separator())
+        menu.addItem(timelineItem)
+        menu.addItem(readingsItem)
         menu.addItem(refreshItem)
         menu.addItem(.separator())
         menu.addItem(coloursItem)
@@ -342,6 +366,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.target = self
         }
         statusItem.menu = menu
+
+        let readings = NSMenu()
+        readings.autoenablesItems = false
+        readingsOffItem.tag = 0
+        readingsMinuteItem.tag = 60
+        readingsFiveItem.tag = 300
+        for item in [readingsMinuteItem, readingsFiveItem, readingsOffItem] {
+            item.target = self
+            readings.addItem(item)
+        }
+        readings.addItem(.separator())
+        // Explains that this setting is the timeline's, not the menu bar's.
+        for line in ["Adds readings for the Usage Timeline.", "The menu bar keeps its own schedule:",
+                     "every 5 min on power, 15 min on battery."] {
+            let note = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+            note.isEnabled = false
+            readings.addItem(note)
+        }
+        readingsItem.submenu = readings
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { updateMenu() }
@@ -367,6 +410,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             notifyItem.subtitle = blocked ? "Allow in System Settings › Notifications" : nil
         }
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        let on = TimelineSettings.enabled
+        timelineItem.isHidden = !on
+        readingsOffItem.state = on ? .off : .on
+        readingsMinuteItem.state = on && TimelineSettings.interval == 60 ? .on : .off
+        readingsFiveItem.state = on && TimelineSettings.interval == 300 ? .on : .off
         if let until = rateLimitedUntil, until > Date() {
             refreshItem.isEnabled = false
             refreshItem.title = "Refresh Now (wait \(Format.countdown(to: until, from: Date())))"
@@ -377,7 +425,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func panelModel(now: Date) -> PanelModel {
-        PanelModel.build(PanelInputs(usage: usage, samples: store.samples, lastError: lastError,
+        PanelModel.build(PanelInputs(usage: usage, samples: store.samples, showSessionChart: TimelineSettings.enabled, lastError: lastError,
                                      signedOutReason: signedOutReason, stale: isStale, paused: paused, nextFetchAt: inFlight ? nil : nextFetchAt,
                                      onAC: onAC), now: now)
     }
@@ -387,6 +435,47 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func refreshNow() {
         if let until = rateLimitedUntil, until > Date() { return }
         fetch(reason: "manual")
+    }
+
+    @objc private func setReadings(_ sender: NSMenuItem) {
+        if sender.tag == 0 {
+            TimelineSettings.enabled = false
+        } else {
+            TimelineSettings.enabled = true
+            TimelineSettings.interval = sender.tag
+        }
+        timelineSettingsChanged()
+        updateMenu()
+    }
+
+    /// Applies a change to the timeline settings, made here or in the timeline window.
+    private func timelineSettingsChanged() {
+        let now = (enabled: TimelineSettings.enabled, interval: TimelineSettings.interval)
+        guard now != appliedTimeline else { return }
+        let wasPaused = paused
+        Log.app.notice("timeline enabled=\(now.enabled) interval=\(now.interval)s")
+        // Pausing or resuming (screen locked) goes through the usual path.
+        update { $0.appliedTimeline = now }
+        if wasPaused == paused, !paused, !inFlight {
+            scheduleNext()    // the new interval applies right away
+        }
+    }
+
+    @objc private func openTimeline() {
+        guard TimelineSettings.enabled else { return }
+        timelineModel.reload()
+        if timelineWindow == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: UsageTimelineView(model: timelineModel)))
+            window.title = "Usage Timeline"
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.setContentSize(NSSize(width: 780, height: 720))
+            window.isReleasedWhenClosed = false
+            if !window.setFrameUsingName("UsageTimeline") { window.center() }
+            window.setFrameAutosaveName("UsageTimeline")
+            timelineWindow = window
+        }
+        NSApp.activate()
+        timelineWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc private func toggleNotify() { notifier.enabled.toggle(); updateMenu() }
