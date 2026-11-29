@@ -70,18 +70,20 @@ final class TimelineModel: ObservableObject {
 
 struct UsageTimelineView: View {
     @ObservedObject var model: TimelineModel
-    @State private var range: TimelineRange = .today
-    @State private var hovered: Date?
+    // Not `@State`: in the macOS 27 SDK that attribute is a macro whose plugin ships only with Xcode,
+    // so the Command Line Tools can't build it. This is the storage `@State` would synthesise.
+    private var _range = State(initialValue: TimelineRange.today)
+    private var _hovered = State<Date?>(initialValue: nil)
     @AppStorage(TimelineSettings.enabledKey) private var recording = true
     @AppStorage(TimelineSettings.intervalKey) private var interval = 60
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let domain = model.domain(range)
+        let domain = model.domain(_range.wrappedValue)
         let timeline = Timeline.build(model.samples, from: domain.lowerBound, to: min(domain.upperBound, model.now))
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Picker("Range", selection: $range) {
+                Picker("Range", selection: _range.projectedValue) {
                     ForEach(TimelineRange.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
@@ -93,7 +95,7 @@ struct UsageTimelineView: View {
 
             stats(timeline)
 
-            TimelineChart(timeline: timeline, domain: domain, hovered: $hovered)
+            TimelineChart(timeline: timeline, domain: domain, hovered: _hovered.projectedValue)
                 .frame(height: 250)
                 .padding(.vertical, 10)
                 .padding(.horizontal, 12)
