@@ -216,6 +216,7 @@ minute session usage jumped, how long it stayed flat, when it reset and how long
 | A change is placed at the first reading that shows it; readings > 150 s apart are a gap | With 60 s readings and ≤ 6 s timer tolerance, gaps mean asleep, offline or rate-limited. A change after a gap is shown as "between A and B", and gap time counts as neither active nor idle. |
 | Step chart (session line with soft fill), flat stretches labelled with level and duration, hover for exact minute, a table of every stretch | The user picked mock style A and wanted B's labels as well. |
 | Orange session line, separate from the green/amber/red risk colours | It shows an amount over time, not a risk level. |
+| **Orange only where there were readings; grey and dashed across a gap**, with no orange fill under it; no "level · duration" label over a stretch that lies wholly in a gap | The line used to run orange through gaps (Mac asleep, Burnbar not running, rate-limited), which read as "held at this level" when nothing was known; overnight it showed "49% · 12 h 22 m" over 12 hours without a reading. The grey line keeps the last known level visible. Checked on offscreen renders of the real 29 Nov log, Light and Dark, window and menu chart; not yet in the live window. |
 | The menu shows the current 5-hour window (start to reset), not "the last 5 hours" | A reset can't fall in the middle of the current session. |
 
 ## 13. The usage endpoint's rate limit (measured 29 Nov 2026)

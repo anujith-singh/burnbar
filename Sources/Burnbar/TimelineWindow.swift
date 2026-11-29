@@ -189,6 +189,12 @@ struct UsageTimelineView: View {
                     .frame(width: 14, height: 10)
                 Text("Idle (0%)")
             }
+            HStack(spacing: 6) {
+                Path { p in p.move(to: CGPoint(x: 0, y: 1.5)); p.addLine(to: CGPoint(x: 14, y: 1.5)) }
+                    .stroke(Color.primary.opacity(0.38), style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
+                    .frame(width: 14, height: 3)
+                Text("No readings")
+            }
         }
         .font(.system(size: 11))
         .foregroundStyle(.secondary)

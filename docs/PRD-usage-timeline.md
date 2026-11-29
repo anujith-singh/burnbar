@@ -19,7 +19,7 @@ A daily-totals chart was built first and rejected: it can't show any of this.
 
 | Piece | What it shows |
 |---|---|
-| **Usage Timeline window** (menu › Usage Timeline…, ⌘T) | Range: Session (the current 5-hour window), Today, 24 h, 7 days. A summary row: session now and how long it's been flat, active time and sessions, idle time and the longest idle stretch, the biggest jump. A step chart of session %: soft fill, a dot at each jump, each flat stretch labelled "88% · 2 h 8 m", idle (0 %) shaded and labelled, gaps hatched, resets as dashed lines, the weekly % as a thin dashed line. Hover shows the exact minute, session and week %, when the level was reached, and how long it held. A table lists every stretch: From, To, Jump, Session, Held for. |
+| **Usage Timeline window** (menu › Usage Timeline…, ⌘T) | Range: Session (the current 5-hour window), Today, 24 h, 7 days. A summary row: session now and how long it's been flat, active time and sessions, idle time and the longest idle stretch, the biggest jump. A step chart of session %: soft fill, a dot at each jump, each flat stretch labelled "88% · 2 h 8 m", idle (0 %) shaded and labelled, gaps hatched with the line grey and dashed across them, resets as dashed lines, the weekly % as a thin dashed line. Hover shows the exact minute, session and week %, when the level was reached, and how long it held. A table lists every stretch: From, To, Jump, Session, Held for. |
 | **Menu** | A small chart of the current session window, from its start to its reset, under the Session gauge, with "flat at 39% for 9 m". |
 | **Settings** | Timeline Readings: Every 3 Minutes (default), Every 5 Minutes, or Off. Set in the menu submenu or the window's footer. Off hides the charts and the window item. |
 

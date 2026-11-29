@@ -3,7 +3,8 @@ import BurnbarCore
 
 /// Minute-level session chart: the session % as a step line with a soft fill, every jump as a dot
 /// at the minute it was first seen, each flat stretch labelled with its level and how long it held,
-/// idle stretches (0 %) shaded, gaps in the readings hatched, session resets as dashed lines and
+/// idle stretches (0 %) shaded, gaps in the readings hatched with the line grey and dashed across
+/// them, session resets as dashed lines and
 /// the weekly % as a thin dashed line. Drawn with Canvas so the window and the menu share one
 /// renderer; `compact` (the menu) keeps only the line, fill, idle shading and the "now" dot.
 struct TimelineChart: View {
@@ -89,7 +90,7 @@ struct TimelineChart: View {
         }
 
         // Gaps in the readings: hatched.
-        for g in timeline.gaps where g.duration >= 180 {
+        for g in timeline.gaps {
             let r = CGRect(x: f.x(g.start), y: f.plot.minY, width: f.x(g.end) - f.x(g.start), height: f.plot.height)
             ctx.drawLayer { layer in
                 layer.clip(to: Path(r))
@@ -152,8 +153,26 @@ struct TimelineChart: View {
         area.addLine(to: CGPoint(x: f.x(stretches[stretches.count - 1].end), y: f.plot.maxY))
         area.addLine(to: CGPoint(x: f.x(max(first.start, domain.lowerBound)), y: f.plot.maxY))
         area.closeSubpath()
-        ctx.fill(area, with: .color(accent.opacity(dark ? 0.16 : 0.13)))
-        ctx.stroke(line, with: .color(accent), style: StrokeStyle(lineWidth: compact ? 1.5 : 2, lineJoin: .round))
+        // Only time with readings is orange. Across a gap (asleep, Burnbar not running, offline,
+        // rate-limited) the level isn't known, so the last known level is drawn grey and dashed.
+        var gapMask = Path()
+        for g in timeline.gaps {
+            gapMask.addRect(CGRect(x: f.x(g.start), y: f.plot.minY - 4, width: f.x(g.end) - f.x(g.start), height: f.plot.height + 8))
+        }
+        let hasGaps = !timeline.gaps.isEmpty
+        ctx.drawLayer { layer in
+            if hasGaps { layer.clip(to: gapMask, options: .inverse) }
+            layer.fill(area, with: .color(accent.opacity(dark ? 0.16 : 0.13)))
+            layer.stroke(line, with: .color(accent), style: StrokeStyle(lineWidth: compact ? 1.5 : 2, lineJoin: .round))
+        }
+        if hasGaps {
+            ctx.drawLayer { layer in
+                layer.clip(to: gapMask)
+                layer.fill(area, with: .color(ink(dark ? 0.07 : 0.05)))
+                layer.stroke(line, with: .color(ink(0.38)),
+                             style: StrokeStyle(lineWidth: compact ? 1.2 : 1.5, lineJoin: .round, dash: [3, 3]))
+            }
+        }
 
         if !compact {
             // Jump dots at the minute each rise was first seen.
@@ -161,8 +180,9 @@ struct TimelineChart: View {
                 let c = CGPoint(x: f.x(s.start), y: f.y(s.percent))
                 ctx.fill(Path(ellipseIn: CGRect(x: c.x - 2.6, y: c.y - 2.6, width: 5.2, height: 5.2)), with: .color(accent))
             }
-            // Level and duration above each flat stretch wide enough to hold the label.
-            for s in stretches where !s.isIdle {
+            // Level and duration above each flat stretch wide enough to hold the label. None over a
+            // stretch that lies wholly in a gap: nothing was read there, so nothing "held".
+            for s in stretches where !s.isIdle && !timeline.gaps.contains(where: { $0.start <= max(s.start, domain.lowerBound) && s.end <= $0.end }) {
                 let r = CGRect(x: f.x(max(s.start, domain.lowerBound)), y: f.plot.minY,
                                width: f.x(s.end) - f.x(max(s.start, domain.lowerBound)), height: f.plot.height)
                 let text = "\(Format.percent(s.percent)) · \(Format.duration(s.duration))"
@@ -240,7 +260,8 @@ struct TimelineChart: View {
         let minute = Date(timeIntervalSince1970: (t.timeIntervalSince1970 / 60).rounded(.down) * 60)
         if let g = timeline.gaps.first(where: { $0.start <= t && t < $0.end }) {
             lines = [Self.time(minute), "No readings \(Self.time(g.start))–\(Self.time(g.end))",
-                     "Mac asleep, off or offline", "Lasted \(Format.duration(g.duration))"]
+                     "Mac asleep, Burnbar not running,", "offline or rate-limited",
+                     "Lasted \(Format.duration(g.duration))"]
         } else if let s = timeline.stretches.last(where: { $0.start <= t }) {
             let c = CGPoint(x: x, y: f.y(s.percent))
             ctx.fill(Path(ellipseIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8)),
