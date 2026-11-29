@@ -15,15 +15,18 @@ public struct Stretch: Sendable, Equatable {
     public var changedAfter: Date?
     /// Still at this level at the latest reading.
     public var ongoing: Bool
+    /// The reading before `start`: the change happened between this and `start`.
+    public var previousReading: Date?
 
     public var duration: TimeInterval { end.timeIntervalSince(start) }
     /// The session dropped: its 5-hour window ended (or the limit was otherwise reset).
     public var isReset: Bool { (jump ?? 0) < 0 }
     public var isIdle: Bool { percent == 0 }
 
-    public init(start: Date, end: Date, percent: Double, jump: Double?, changedAfter: Date?, ongoing: Bool) {
+    public init(start: Date, end: Date, percent: Double, jump: Double?, changedAfter: Date?, ongoing: Bool,
+                previousReading: Date? = nil) {
         self.start = start; self.end = end; self.percent = percent; self.jump = jump
-        self.changedAfter = changedAfter; self.ongoing = ongoing
+        self.changedAfter = changedAfter; self.ongoing = ongoing; self.previousReading = previousReading
     }
 }
 
@@ -81,7 +84,9 @@ public struct Timeline: Sendable, Equatable {
     /// - Parameters:
     ///   - samples: readings in any order; those before `from` set the starting level.
     ///   - to: the end of the range, usually now. Readings after it are ignored.
-    public static func build(_ samples: [Sample], from: Date, to: Date) -> Timeline {
+    ///   - maxSpacing: readings further apart than this are a gap; defaults to `gapLimit`.
+    public static func build(_ samples: [Sample], from: Date, to: Date,
+                             maxSpacing: TimeInterval = Timeline.gapLimit) -> Timeline {
         let sorted = samples.filter { $0.t <= to }.sorted { $0.t < $1.t }
         // The last reading before the range gives the level at its start.
         let firstIn = sorted.firstIndex { $0.t >= from } ?? sorted.endIndex
@@ -96,7 +101,7 @@ public struct Timeline: Sendable, Equatable {
         for (i, s) in used.enumerated() {
             let t = max(s.t, from)
             let previous = i > 0 ? used[i - 1] : nil
-            if let p = previous, s.t.timeIntervalSince(p.t) > gapLimit {
+            if let p = previous, s.t.timeIntervalSince(p.t) > maxSpacing {
                 let g = Gap(start: max(p.t, from), end: s.t)
                 if g.end > g.start { gaps.append(g) }
             }
@@ -106,16 +111,17 @@ public struct Timeline: Sendable, Equatable {
             if let current = stretches.last, level(current.percent) == level(s.s) { continue }
             if !stretches.isEmpty { stretches[stretches.count - 1].end = t }
             var changedAfter: Date?
-            if let p = previous, s.t.timeIntervalSince(p.t) > gapLimit { changedAfter = p.t }
+            if let p = previous, s.t.timeIntervalSince(p.t) > maxSpacing { changedAfter = p.t }
             stretches.append(Stretch(start: t, end: t, percent: s.s,
                                      jump: stretches.last.map { level(s.s) - level($0.percent) },
-                                     changedAfter: changedAfter, ongoing: false))
+                                     changedAfter: changedAfter, ongoing: false,
+                                     previousReading: previous.map { max($0.t, from) }))
         }
 
         // Close the last stretch: at the end of the range if readings are current, else at the last
         // reading (and the time after it is a gap).
         if let last = used.last, !stretches.isEmpty {
-            let current = to.timeIntervalSince(last.t) <= gapLimit
+            let current = to.timeIntervalSince(last.t) <= maxSpacing
             stretches[stretches.count - 1].end = current ? to : max(last.t, from)
             stretches[stretches.count - 1].ongoing = current
             if !current { gaps.append(Gap(start: max(last.t, from), end: to)) }

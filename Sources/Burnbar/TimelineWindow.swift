@@ -6,9 +6,10 @@ import BurnbarCore
 enum TimelineSettings {
     static let enabledKey = "timeline.enabled"
     static let intervalKey = "timeline.interval"
-    /// Seconds between readings. Only 1 and 5 minutes: anything slower adds nothing on power, where the
-    /// menu bar already reads every 5 minutes.
-    static let intervals = [60, 300]
+    /// Seconds between readings. 2 minutes is the fastest the usage endpoint allows (about 30 requests
+    /// an hour, DECISIONS §13); anything slower than 5 adds nothing on power, where the menu bar already
+    /// reads every 5 minutes.
+    static let intervals = [120, 300]
 
     static var enabled: Bool {
         get { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
@@ -18,9 +19,18 @@ enum TimelineSettings {
     static var interval: Int {
         get {
             let v = UserDefaults.standard.integer(forKey: intervalKey)
-            return intervals.contains(v) ? v : 60
+            return intervals.contains(v) ? v : 120
         }
         set { UserDefaults.standard.set(newValue, forKey: intervalKey) }
+    }
+
+    /// Readings further apart than this count as a gap (asleep, offline): the interval plus room for
+    /// timer tolerance and the hourly budget's occasional delay.
+    static var gapLimit: TimeInterval { TimeInterval(interval) * 1.5 + 60 }
+
+    /// "Every minute" (60 s) was the first default; the endpoint can't sustain it.
+    static func migrate() {
+        if UserDefaults.standard.integer(forKey: intervalKey) == 60 { interval = 120 }
     }
 }
 
@@ -75,12 +85,13 @@ struct UsageTimelineView: View {
     private var _range = State(initialValue: TimelineRange.today)
     private var _hovered = State<Date?>(initialValue: nil)
     @AppStorage(TimelineSettings.enabledKey) private var recording = true
-    @AppStorage(TimelineSettings.intervalKey) private var interval = 60
+    @AppStorage(TimelineSettings.intervalKey) private var interval = 120
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let domain = model.domain(_range.wrappedValue)
-        let timeline = Timeline.build(model.samples, from: domain.lowerBound, to: min(domain.upperBound, model.now))
+        let timeline = Timeline.build(model.samples, from: domain.lowerBound, to: min(domain.upperBound, model.now),
+                                      maxSpacing: TimelineSettings.gapLimit)
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Picker("Range", selection: _range.projectedValue) {
@@ -104,7 +115,7 @@ struct UsageTimelineView: View {
 
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("Stretches").font(.system(size: 12, weight: .semibold))
-                Text("every change, newest first · read every minute")
+                Text("every change, newest first · times are when each level was first seen (read every \(interval / 60) min)")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
 
@@ -139,7 +150,7 @@ struct UsageTimelineView: View {
                     .toggleStyle(.switch)
                     .controlSize(.small)
                 Picker("Read usage", selection: $interval) {
-                    Text("Every minute").tag(60)
+                    Text("Every 2 minutes").tag(120)
                     Text("Every 5 minutes").tag(300)
                 }
                 .pickerStyle(.menu)
@@ -148,7 +159,7 @@ struct UsageTimelineView: View {
                 Spacer()
                 Label("Menu bar: every 5 min on power, 15 min on battery", systemImage: "menubar.rectangle")
                     .foregroundStyle(.secondary)
-                    .help("The menu bar keeps its own refresh schedule. Timeline readings are extra checks in between, and each one also updates the menu bar.")
+                    .help("The menu bar keeps its own refresh schedule. Timeline readings are extra checks in between, and each one also updates the menu bar. Anthropic allows about 30 checks an hour, so every 2 minutes is the fastest.")
             }
             .font(.system(size: 11))
             .padding(.horizontal, 20)

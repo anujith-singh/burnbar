@@ -24,6 +24,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastAttempt: Date?
     private var failureCount = 0
     private var rateLimitedUntil: Date?
+    /// When each request in the last hour started. The usage endpoint allowed about 30 requests an
+    /// hour (DECISIONS §13); scheduling stays under `hourlyBudget` so 429s don't grey out the bar.
+    private var requestLog: [Date] = []
+    private static let hourlyBudget = 28
     private var rateLimitCount = 0
     private var inFlight = false
     /// Restored values are old but nothing has failed yet: grey, without an error message.
@@ -51,7 +55,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let timelineItem = NSMenuItem(title: "Usage Timeline…", action: #selector(openTimeline), keyEquivalent: "t")
     private let readingsItem = NSMenuItem(title: "Timeline Readings", action: nil, keyEquivalent: "")
     private let readingsOffItem = NSMenuItem(title: "Off", action: #selector(setReadings(_:)), keyEquivalent: "")
-    private let readingsMinuteItem = NSMenuItem(title: "Every Minute", action: #selector(setReadings(_:)), keyEquivalent: "")
+    private let readingsMinuteItem = NSMenuItem(title: "Every 2 Minutes", action: #selector(setReadings(_:)), keyEquivalent: "")
     private let readingsFiveItem = NSMenuItem(title: "Every 5 Minutes", action: #selector(setReadings(_:)), keyEquivalent: "")
     private let refreshItem = NSMenuItem(title: "Refresh Now", action: #selector(refreshNow), keyEquivalent: "r")
     private let notifyItem = NSMenuItem(title: "Notify Near Limits", action: #selector(toggleNotify), keyEquivalent: "")
@@ -62,6 +66,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Lifecycle
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        TimelineSettings.migrate()
         if let button = statusItem.button {
             statusView.frame = button.bounds
             statusView.autoresizingMask = [.width, .height]
@@ -111,7 +116,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return onAC ? (hot ? 120 : 300) : (hot ? 300 : 900)
     }
 
-    /// The timeline adds readings between the bar's own when its interval is shorter (every minute
+    /// The timeline adds readings between the bar's own when its interval is shorter (every 2 minutes
     /// by default); every reading updates both. Off: the bar's schedule alone (DECISIONS §12).
     private var refreshInterval: TimeInterval {
         appliedTimeline.enabled ? min(barInterval, TimeInterval(appliedTimeline.interval)) : barInterval
@@ -140,11 +145,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
             if let until = rateLimitedUntil, until > next { next = until; reason = "429 backoff" }
+            if let free = budgetFreeAt(now), free > next { next = free; reason = "hourly budget" }
         } else {
             next = now
             reason = "launch"
         }
         scheduleFetch(at: max(next, now), reason: reason)
+    }
+
+    /// When the next request fits in the hourly budget; nil if it fits now.
+    private func budgetFreeAt(_ now: Date) -> Date? {
+        requestLog.removeAll { now.timeIntervalSince($0) >= 3600 }
+        guard requestLog.count >= Self.hourlyBudget else { return nil }
+        return requestLog[requestLog.count - Self.hourlyBudget].addingTimeInterval(3600)
     }
 
     private func scheduleFetch(at date: Date, reason: String) {
@@ -173,6 +186,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         cancelFetchTimer()
         wakeFetchAt = nil
         lastAttempt = Date()
+        requestLog.append(Date())
         refreshItem.title = "Refreshing…"
         refreshItem.isEnabled = false
         Log.app.notice("fetch (\(reason, privacy: .public))")
@@ -208,7 +222,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             lastError = reason
             failureCount = 0
             Log.app.notice("signed out: \(reason, privacy: .public)")
-        case .rateLimited(let retryAfter):
+        case .rateLimited(let retryAfter, let detail):
             // The token got past the server's auth check, so any signed-out state is over. The 429
             // schedule replaces the quick-retry schedule; Retry-After is a floor, never a shortcut.
             rateLimitCount += 1
@@ -217,7 +231,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let backoff = min(1800, max(retryAfter ?? 0, 60 * pow(2, Double(rateLimitCount - 1))))
             rateLimitedUntil = Date().addingTimeInterval(backoff)
             lastError = "Rate limited by the server"
-            Log.app.notice("429, backing off \(Int(backoff))s")
+            Log.app.notice("429, backing off \(Int(backoff))s; \(self.requestLog.count) requests in the last hour; \(detail, privacy: .public)")
         case .failed(let message):
             failureCount += 1
             signedOutReason = nil      // the token was valid enough to try; show the real error instead
@@ -370,7 +384,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let readings = NSMenu()
         readings.autoenablesItems = false
         readingsOffItem.tag = 0
-        readingsMinuteItem.tag = 60
+        readingsMinuteItem.tag = 120
         readingsFiveItem.tag = 300
         for item in [readingsMinuteItem, readingsFiveItem, readingsOffItem] {
             item.target = self
@@ -378,8 +392,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         readings.addItem(.separator())
         // Explains that this setting is the timeline's, not the menu bar's.
-        for line in ["Adds readings for the Usage Timeline.", "The menu bar keeps its own schedule:",
-                     "every 5 min on power, 15 min on battery."] {
+        for line in ["Adds readings for the Usage Timeline.",
+                     "Anthropic allows about 30 checks an hour,", "so every 2 minutes is the fastest.",
+                     "The menu bar keeps its own schedule:", "every 5 min on power, 15 min on battery."] {
             let note = NSMenuItem(title: line, action: nil, keyEquivalent: "")
             note.isEnabled = false
             readings.addItem(note)
@@ -413,7 +428,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let on = TimelineSettings.enabled
         timelineItem.isHidden = !on
         readingsOffItem.state = on ? .off : .on
-        readingsMinuteItem.state = on && TimelineSettings.interval == 60 ? .on : .off
+        readingsMinuteItem.state = on && TimelineSettings.interval == 120 ? .on : .off
         readingsFiveItem.state = on && TimelineSettings.interval == 300 ? .on : .off
         if let until = rateLimitedUntil, until > Date() {
             refreshItem.isEnabled = false
@@ -434,6 +449,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func refreshNow() {
         if let until = rateLimitedUntil, until > Date() { return }
+        if let free = budgetFreeAt(Date()) {
+            Log.app.notice("manual refresh skipped: hourly budget full until \(free.description, privacy: .public)")
+            return
+        }
         fetch(reason: "manual")
     }
 

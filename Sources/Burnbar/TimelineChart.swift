@@ -251,7 +251,9 @@ struct TimelineChart: View {
             lines.append("Session \(Format.percent(s.percent))" + (week.map { " · Week \(Format.percent($0))" } ?? ""))
             if let j = s.jump {
                 let verb = j < 0 ? "Reset" : "Jumped +\(Int(j.rounded()))"
-                let when = s.changedAfter.map { "between \(Self.time($0)) and \(Self.time(s.start))" } ?? "at \(Self.time(s.start))"
+                // With readings 2+ minutes apart the change is only known to lie between two readings.
+                let earlier = s.changedAfter ?? s.previousReading.flatMap { s.start.timeIntervalSince($0) > 90 ? $0 : nil }
+                let when = earlier.map { "between \(Self.time($0)) and \(Self.time(s.start))" } ?? "at \(Self.time(s.start))"
                 lines.append("\(verb) \(when)")
             } else {
                 lines.append("Since before \(Self.time(s.start))")

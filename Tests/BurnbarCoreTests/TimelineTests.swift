@@ -65,6 +65,19 @@ private func minutes(from start: String, _ count: Int, sReset: String? = "2026-1
         #expect(tl.gaps.last?.end == at("2026-11-28T15:00:00Z"))
     }
 
+    @Test func readingsTwoMinutesApartAreNotGaps() {
+        let samples = (0..<10).map { i in
+            Sample(t: at("2026-11-28T14:00:00Z").addingTimeInterval(Double(i) * 120), s: i < 5 ? 10 : 20,
+                   sReset: nil, w: 0, wReset: nil)
+        }
+        let tl = Timeline.build(samples, from: at("2026-11-28T14:00:00Z"), to: at("2026-11-28T14:19:00Z"),
+                                maxSpacing: 240)
+        #expect(tl.gaps.isEmpty)
+        #expect(tl.stretches[1].previousReading == at("2026-11-28T14:08:00Z"))
+        #expect(tl.stretches[1].changedAfter == nil)
+        #expect(tl.stretches.last?.ongoing == true)
+    }
+
     @Test func weekPointsOnlyAtChanges() {
         let samples = (0..<10).map { i in
             Sample(t: at("2026-11-28T14:00:00Z").addingTimeInterval(Double(i) * 60), s: 5,

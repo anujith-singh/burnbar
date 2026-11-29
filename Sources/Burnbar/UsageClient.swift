@@ -6,7 +6,8 @@ enum FetchOutcome: Sendable {
     /// 401/403, missing credentials, or an expired token that couldn't be renewed. The message is
     /// shown to the user as-is, so it says what to do.
     case signedOut(String)
-    case rateLimited(retryAfter: TimeInterval?)
+    /// `detail`: the rate-limit headers and the start of the body, for the log.
+    case rateLimited(retryAfter: TimeInterval?, detail: String)
     case failed(String)
 }
 
@@ -90,7 +91,13 @@ struct UsageClient: Sendable {
         case 401, 403:
             return .signedOut("Claude rejected the saved sign-in (HTTP \(http.statusCode)). Run `claude auth login` in Terminal.")
         case 429:
-            return .rateLimited(retryAfter: Self.retryAfter(http.value(forHTTPHeaderField: "Retry-After")))
+            let headers = http.allHeaderFields.compactMap { key, value -> String? in
+                let k = "\(key)".lowercased()
+                return k == "retry-after" || k.contains("ratelimit") ? "\(k)=\(value)" : nil
+            }.sorted().joined(separator: " ")
+            let body = String(decoding: data.prefix(300), as: UTF8.self)
+            return .rateLimited(retryAfter: Self.retryAfter(http.value(forHTTPHeaderField: "Retry-After")),
+                                detail: "\(headers.isEmpty ? "no rate-limit headers" : headers) body: \(body)")
         default:
             return .failed("Server returned HTTP \(http.statusCode)")
         }

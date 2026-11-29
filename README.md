@@ -34,8 +34,8 @@ hit the limit before it resets.
   weekly limits, which surfaces (Claude Code, chats, …) used the weekly limit, last update.
 - **Usage timeline:** session usage minute by minute: the exact minute it jumped, how long it
   held, when it reset and how long it sat idle, as a chart and a table (Usage Timeline…, ⌘T). The
-  menu shows the current session window as a small chart. Reads every minute by default
-  (or every 5 minutes, or off).
+  menu shows the current session window as a small chart. Reads every 2 minutes by default
+  (or every 5 minutes, or off); Anthropic's usage endpoint allows about 30 requests an hour.
 - **Battery-friendly refresh:** every 5 min on power and 15 min on battery (2 and 5 min when the
   session is at 80 % or more). Pauses while asleep or locked; countdowns tick locally.
 - **Honest when stale:** if a fetch fails, values stay but turn grey and the dropdown shows their

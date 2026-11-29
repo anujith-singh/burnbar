@@ -79,7 +79,8 @@ extension PanelModel {
                               warning: warning(.session, u.session))
 
             let window = Timeline.sessionWindow(reset: u.session.resetsAt, now: now)
-            let timeline = Timeline.build(samples, from: window.lowerBound, to: min(now, window.upperBound))
+            let timeline = Timeline.build(samples, from: window.lowerBound, to: min(now, window.upperBound),
+                                          maxSpacing: TimelineSettings.gapLimit)
             if i.showSessionChart, let last = timeline.stretches.last {
                 let open = window.upperBound > now
                 m.sessionChart = .init(
