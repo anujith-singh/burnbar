@@ -208,9 +208,9 @@ minute session usage jumped, how long it stayed flat, when it reset and how long
 
 | Decision | Why / evidence |
 |---|---|
-| **Timeline readings every 2 min by default; 2 or 5 min, or off** (menu › Timeline Readings, or the window's footer) | Every minute was the first default and hit the endpoint's rate limit (§13). 10 min or slower was left out: on power the bar already reads every 5 min, so it would add nothing. |
+| **Timeline readings every 3 min by default; 3 or 5 min, or off** (menu › Timeline Readings, or the window's footer) | Every minute was the first default and hit the endpoint's rate limit (§13); every 2 minutes was 30 an hour, the limit itself, so the budget held back requests constantly. 3 min is 20 an hour, 8 under the budget, which leaves room for Refresh Now, wake and reset fetches, retries and relaunches. 5 min was considered as the default and rejected: on power the bar already reads every 5 min, so it would add detail only on battery or while locked. 10 min or slower was left out for the same reason. Stored 60 s and 120 s settings are migrated to 180 s. |
 | The bar keeps its own schedule (§2); the fetch interval is the shorter of the two, and every reading updates both | No reason to fetch twice. The menu and the window both say the bar's schedule is separate. |
-| Cost of 2-minute readings | ~690 calls a day (bar alone: 96–720), under the endpoint's ~30 an hour. |
+| Cost of 3-minute readings | ~480 calls a day (bar alone: 96–720), about 20 an hour against the endpoint's ~30. |
 | Readings continue while the screen is locked when the timeline is on | Agents keep using the session while you're away. Sleep still pauses everything. |
 | Append-only CSV (`usage-log.csv`, UTC ISO-8601, one ~90-byte line per reading), 30 days | Rewriting a JSON history every minute would have meant ~1 MB per write. The CSV is readable as is. Compacted at launch and once a day. |
 | A change is placed at the first reading that shows it; readings > 150 s apart are a gap | With 60 s readings and ≤ 6 s timer tolerance, gaps mean asleep, offline or rate-limited. A change after a gap is shown as "between A and B", and gap time counts as neither active nor idle. |
@@ -233,7 +233,7 @@ What was done:
 | Change | Why |
 |---|---|
 | Scheduling keeps at most 28 requests in any rolling hour (`hourlyBudget`); Refresh Now is skipped when the budget is full | Stays under the limit with room to spare, so the bar stops greying out. |
-| Fastest timeline reading is 2 min (30 an hour, trimmed by the budget); the stored 60 s setting is migrated to 120 s | The endpoint can't sustain 1 min. |
+| Fastest timeline reading is 2 min (30 an hour, trimmed by the budget); the stored 60 s setting is migrated to 120 s | The endpoint can't sustain 1 min. *Superseded the same day: 3 min (§12).* |
 | A jump is shown as "between A and B" whenever the readings were more than 90 s apart | With 2-minute readings the exact minute isn't known. |
 | Gaps start at 1.5 × the reading interval + 60 s | 2-minute readings delayed by the budget must not count as "asleep". |
 | A 429 now logs `Retry-After`, any rate-limit headers and the start of the body | Not captured before; needed to confirm the limit's exact shape. |

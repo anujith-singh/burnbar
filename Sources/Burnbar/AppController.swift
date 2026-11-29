@@ -54,7 +54,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let timelineItem = NSMenuItem(title: "Usage Timeline…", action: #selector(openTimeline), keyEquivalent: "t")
     private let readingsItem = NSMenuItem(title: "Timeline Readings", action: nil, keyEquivalent: "")
     private let readingsOffItem = NSMenuItem(title: "Off", action: #selector(setReadings(_:)), keyEquivalent: "")
-    private let readingsMinuteItem = NSMenuItem(title: "Every 2 Minutes", action: #selector(setReadings(_:)), keyEquivalent: "")
+    private let readingsThreeItem = NSMenuItem(title: "Every 3 Minutes", action: #selector(setReadings(_:)), keyEquivalent: "")
     private let readingsFiveItem = NSMenuItem(title: "Every 5 Minutes", action: #selector(setReadings(_:)), keyEquivalent: "")
     private let refreshItem = NSMenuItem(title: "Refresh Now", action: #selector(refreshNow), keyEquivalent: "r")
     private let notifyItem = NSMenuItem(title: "Notify Near Limits", action: #selector(toggleNotify), keyEquivalent: "")
@@ -115,7 +115,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return onAC ? (hot ? 120 : 300) : (hot ? 300 : 900)
     }
 
-    /// The timeline adds readings between the bar's own when its interval is shorter (every 2 minutes
+    /// The timeline adds readings between the bar's own when its interval is shorter (every 3 minutes
     /// by default); every reading updates both. Off: the bar's schedule alone (DECISIONS §12).
     private var refreshInterval: TimeInterval {
         appliedTimeline.enabled ? min(barInterval, TimeInterval(appliedTimeline.interval)) : barInterval
@@ -378,16 +378,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let readings = NSMenu()
         readings.autoenablesItems = false
         readingsOffItem.tag = 0
-        readingsMinuteItem.tag = 120
+        readingsThreeItem.tag = 180
         readingsFiveItem.tag = 300
-        for item in [readingsMinuteItem, readingsFiveItem, readingsOffItem] {
+        for item in [readingsThreeItem, readingsFiveItem, readingsOffItem] {
             item.target = self
             readings.addItem(item)
         }
         readings.addItem(.separator())
         // Explains that this setting is the timeline's, not the menu bar's.
         for line in ["Adds readings for the Usage Timeline.",
-                     "Anthropic allows about 30 checks an hour,", "so every 2 minutes is the fastest.",
+                     "Anthropic allows about 30 checks an hour,", "so readings are at most every 3 minutes.",
                      "The menu bar keeps its own schedule:", "every 5 min on power, 15 min on battery."] {
             let note = NSMenuItem(title: line, action: nil, keyEquivalent: "")
             note.isEnabled = false
@@ -422,7 +422,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let on = TimelineSettings.enabled
         timelineItem.isHidden = !on
         readingsOffItem.state = on ? .off : .on
-        readingsMinuteItem.state = on && TimelineSettings.interval == 120 ? .on : .off
+        readingsThreeItem.state = on && TimelineSettings.interval == 180 ? .on : .off
         readingsFiveItem.state = on && TimelineSettings.interval == 300 ? .on : .off
         let now = Date()
         let waitUntil = [rateLimitedUntil, budget.nextFree(now: now)].compactMap { $0 }.filter { $0 > now }.max()

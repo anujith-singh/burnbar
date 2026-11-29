@@ -6,10 +6,10 @@ import BurnbarCore
 enum TimelineSettings {
     static let enabledKey = "timeline.enabled"
     static let intervalKey = "timeline.interval"
-    /// Seconds between readings. 2 minutes is the fastest the usage endpoint allows (about 30 requests
-    /// an hour, DECISIONS §13); anything slower than 5 adds nothing on power, where the menu bar already
-    /// reads every 5 minutes.
-    static let intervals = [120, 300]
+    /// Seconds between readings. The usage endpoint allows about 30 requests an hour (DECISIONS §13):
+    /// 3 minutes is 20, leaving room for Refresh Now, wake and reset fetches. Anything slower than 5
+    /// adds nothing on power, where the menu bar already reads every 5 minutes.
+    static let intervals = [180, 300]
 
     static var enabled: Bool {
         get { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
@@ -19,7 +19,7 @@ enum TimelineSettings {
     static var interval: Int {
         get {
             let v = UserDefaults.standard.integer(forKey: intervalKey)
-            return intervals.contains(v) ? v : 120
+            return intervals.contains(v) ? v : 180
         }
         set { UserDefaults.standard.set(newValue, forKey: intervalKey) }
     }
@@ -28,9 +28,10 @@ enum TimelineSettings {
     /// timer tolerance and the hourly budget's occasional delay.
     static var gapLimit: TimeInterval { TimeInterval(interval) * 1.5 + 60 }
 
-    /// "Every minute" (60 s) was the first default; the endpoint can't sustain it.
+    /// Every minute (60 s), then every 2 minutes (120 s), were earlier choices; the endpoint can't
+    /// sustain either.
     static func migrate() {
-        if UserDefaults.standard.integer(forKey: intervalKey) == 60 { interval = 120 }
+        if [60, 120].contains(UserDefaults.standard.integer(forKey: intervalKey)) { interval = 180 }
     }
 }
 
@@ -85,7 +86,7 @@ struct UsageTimelineView: View {
     private var _range = State(initialValue: TimelineRange.today)
     private var _hovered = State<Date?>(initialValue: nil)
     @AppStorage(TimelineSettings.enabledKey) private var recording = true
-    @AppStorage(TimelineSettings.intervalKey) private var interval = 120
+    @AppStorage(TimelineSettings.intervalKey) private var interval = 180
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -150,7 +151,7 @@ struct UsageTimelineView: View {
                     .toggleStyle(.switch)
                     .controlSize(.small)
                 Picker("Read usage", selection: $interval) {
-                    Text("Every 2 minutes").tag(120)
+                    Text("Every 3 minutes").tag(180)
                     Text("Every 5 minutes").tag(300)
                 }
                 .pickerStyle(.menu)
@@ -159,7 +160,7 @@ struct UsageTimelineView: View {
                 Spacer()
                 Label("Menu bar: every 5 min on power, 15 min on battery", systemImage: "menubar.rectangle")
                     .foregroundStyle(.secondary)
-                    .help("The menu bar keeps its own refresh schedule. Timeline readings are extra checks in between, and each one also updates the menu bar. Anthropic allows about 30 checks an hour, so every 2 minutes is the fastest.")
+                    .help("The menu bar keeps its own refresh schedule. Timeline readings are extra checks in between, and each one also updates the menu bar. Anthropic allows about 30 checks an hour, so readings are at most every 3 minutes.")
             }
             .font(.system(size: 11))
             .padding(.horizontal, 20)
