@@ -48,7 +48,7 @@ public final class SampleStore {
         directory()?.appendingPathComponent("samples.json")
     }
 
-    private static func directory() -> URL? {
+    static func directory() -> URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("Burnbar", isDirectory: true)
     }

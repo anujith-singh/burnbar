@@ -24,10 +24,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastAttempt: Date?
     private var failureCount = 0
     private var rateLimitedUntil: Date?
-    /// When each request in the last hour started. The usage endpoint allowed about 30 requests an
-    /// hour (DECISIONS §13); scheduling stays under `hourlyBudget` so 429s don't grey out the bar.
-    private var requestLog: [Date] = []
-    private static let hourlyBudget = 28
+    /// When each request in the last hour started, kept across relaunches. The usage endpoint allowed
+    /// about 30 requests an hour (DECISIONS §13); scheduling stays under 28 so 429s don't grey out the bar.
+    private var budget = RequestBudget(url: RequestBudget.defaultURL())
     private var rateLimitCount = 0
     private var inFlight = false
     /// Restored values are old but nothing has failed yet: grey, without an error message.
@@ -145,19 +144,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
             if let until = rateLimitedUntil, until > next { next = until; reason = "429 backoff" }
-            if let free = budgetFreeAt(now), free > next { next = free; reason = "hourly budget" }
         } else {
             next = now
             reason = "launch"
         }
+        // Applies at launch too: the budget remembers the previous run's requests.
+        if let free = budget.nextFree(now: now), free > next { next = free; reason = "hourly budget" }
         scheduleFetch(at: max(next, now), reason: reason)
-    }
-
-    /// When the next request fits in the hourly budget; nil if it fits now.
-    private func budgetFreeAt(_ now: Date) -> Date? {
-        requestLog.removeAll { now.timeIntervalSince($0) >= 3600 }
-        guard requestLog.count >= Self.hourlyBudget else { return nil }
-        return requestLog[requestLog.count - Self.hourlyBudget].addingTimeInterval(3600)
     }
 
     private func scheduleFetch(at date: Date, reason: String) {
@@ -186,7 +179,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         cancelFetchTimer()
         wakeFetchAt = nil
         lastAttempt = Date()
-        requestLog.append(Date())
+        budget.record(Date())
         refreshItem.title = "Refreshing…"
         refreshItem.isEnabled = false
         Log.app.notice("fetch (\(reason, privacy: .public))")
@@ -231,7 +224,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let backoff = min(1800, max(retryAfter ?? 0, 60 * pow(2, Double(rateLimitCount - 1))))
             rateLimitedUntil = Date().addingTimeInterval(backoff)
             lastError = "Rate limited by the server"
-            Log.app.notice("429, backing off \(Int(backoff))s; \(self.requestLog.count) requests in the last hour; \(detail, privacy: .public)")
+            Log.app.notice("429, backing off \(Int(backoff))s; \(self.budget.times.count) requests in the last hour; \(detail, privacy: .public)")
         case .failed(let message):
             failureCount += 1
             signedOutReason = nil      // the token was valid enough to try; show the real error instead
@@ -304,6 +297,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Fetch on wake/unlock, after a short pause so the network can come back.
             var at = Date().addingTimeInterval(3)
             if let until = rateLimitedUntil, until > at { at = until }
+            if let free = budget.nextFree(now: Date()), free > at { at = free }
             if !inFlight {
                 wakeFetchAt = at
                 scheduleFetch(at: at, reason: "wake/unlock")
@@ -430,9 +424,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         readingsOffItem.state = on ? .off : .on
         readingsMinuteItem.state = on && TimelineSettings.interval == 120 ? .on : .off
         readingsFiveItem.state = on && TimelineSettings.interval == 300 ? .on : .off
-        if let until = rateLimitedUntil, until > Date() {
+        let now = Date()
+        let waitUntil = [rateLimitedUntil, budget.nextFree(now: now)].compactMap { $0 }.filter { $0 > now }.max()
+        if let until = waitUntil {
             refreshItem.isEnabled = false
-            refreshItem.title = "Refresh Now (wait \(Format.countdown(to: until, from: Date())))"
+            refreshItem.title = "Refresh Now (wait \(Format.countdown(to: until, from: now)))"
         } else if !inFlight {
             refreshItem.isEnabled = true
             refreshItem.title = "Refresh Now"
@@ -449,7 +445,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func refreshNow() {
         if let until = rateLimitedUntil, until > Date() { return }
-        if let free = budgetFreeAt(Date()) {
+        if let free = budget.nextFree(now: Date()) {
             Log.app.notice("manual refresh skipped: hourly budget full until \(free.description, privacy: .public)")
             return
         }
