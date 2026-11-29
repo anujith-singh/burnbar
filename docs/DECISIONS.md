@@ -43,7 +43,7 @@ they are recorded here so they aren't tried again.
 - **Verified on real hardware** (from persisted logs): unplugging moved the interval from 300 to
   900 s and the next fetch to last + 15 min; replugging restored 300 s; lock/unlock and sleep/wake
   paused and resumed with one fetch 3–4 s later; idle display sleep paused.
-- **Not verified live:** the post-reset fetch, a real 429, the 3-minute interval at ≥ 80 %, and
+- **Not verified live:** the post-reset fetch, the 3-minute interval at ≥ 80 %, and
   greying after a real failed fetch.
 - Logging is at `.notice` level: `.info` messages are kept in memory only and were lost before they
   could be read.
@@ -197,7 +197,7 @@ it inside a grey rounded square because it isn't made with Icon Composer (which 
 
 ## 11. Known gaps
 
-Not verified on real hardware or live: the post-reset fetch, a real HTTP 429, the 3-minute interval
+Not verified on real hardware or live: the post-reset fetch, the 3-minute interval
 at ≥ 80 %, greying after a real failed fetch, notification delivery, and the end padding of the
 other-screens pill after the gap change in §6.6.
 
@@ -213,7 +213,7 @@ minute session usage jumped, how long it stayed flat, when it reset and how long
 | Cost of 3-minute readings | ~480 calls a day (bar alone: 96–480), about 20 an hour against the endpoint's ~30. |
 | Readings continue while the screen is locked when the timeline is on | Agents keep using the session while you're away. Sleep still pauses everything. |
 | Append-only CSV (`usage-log.csv`, UTC ISO-8601, one ~90-byte line per reading), 30 days | Rewriting a JSON history every minute would have meant ~1 MB per write. The CSV is readable as is. Compacted at launch and once a day. |
-| A change is placed at the first reading that shows it; readings > 150 s apart are a gap | With 60 s readings and ≤ 6 s timer tolerance, gaps mean asleep, offline or rate-limited. A change after a gap is shown as "between A and B", and gap time counts as neither active nor idle. |
+| A change is placed at the first reading that shows it; readings further apart than 1.5 × the reading interval + 60 s are a gap (§13) | Room for timer tolerance and the hourly budget's occasional delay, so a gap means asleep, Burnbar not running, offline or rate-limited. A change after a gap is shown as "between A and B", and gap time counts as neither active nor idle. |
 | Step chart (session line with soft fill), flat stretches labelled with level and duration, hover for exact minute, a table of every stretch | The user picked mock style A and wanted B's labels as well. |
 | Orange session line, separate from the green/amber/red risk colours | It shows an amount over time, not a risk level. |
 | **Orange only where there were readings; grey and dashed across a gap**, with no orange fill under it; no "level · duration" label over a stretch that lies wholly in a gap | The line used to run orange through gaps (Mac asleep, Burnbar not running, rate-limited), which read as "held at this level" when nothing was known; overnight it showed "49% · 12 h 22 m" over 12 hours without a reading. The grey line keeps the last known level visible. Checked on offscreen renders of the real 29 Nov log, Light and Dark, window and menu chart; not yet in the live window. |
@@ -233,11 +233,27 @@ What was done:
 
 | Change | Why |
 |---|---|
-| Scheduling keeps at most 28 requests in any rolling hour (`hourlyBudget`); Refresh Now is skipped when the budget is full | Stays under the limit with room to spare, so the bar stops greying out. |
+| Scheduling keeps at most 28 requests in any rolling hour (`RequestBudget`, kept across relaunches: see below); Refresh Now waits when the budget is full | Stays under the limit with room to spare, so the bar stops greying out. |
 | Fastest timeline reading is 2 min (30 an hour, trimmed by the budget); the stored 60 s setting is migrated to 120 s | The endpoint can't sustain 1 min. *Superseded the same day: 3 min (§12).* |
 | A jump is shown as "between A and B" whenever the readings were more than 90 s apart | With 2-minute readings the exact minute isn't known. |
 | Gaps start at 1.5 × the reading interval + 60 s | 2-minute readings delayed by the budget must not count as "asleep". |
 | A 429 now logs `Retry-After`, any rate-limit headers and the start of the body | Not captured before; needed to confirm the limit's exact shape. |
 
-Not verified live yet: how the 429 body and headers read, and whether Claude Code's own use of the
-endpoint shares the same budget.
+Not verified live yet: whether Claude Code's own use of the endpoint shares the same budget.
+
+**Follow-up, same evening:**
+
+- **The budget is kept on disk** (`recent-requests.txt` next to the usage log, one Unix time per
+  line, at most 28). In memory it started from zero on every relaunch while the server still
+  counted the previous run's requests: right after an install the launch fetch and a Refresh Now
+  both got 429s with "1" and "3 requests in the last hour" logged. The budget now also applies to
+  the launch and wake fetches, and Refresh Now shows how long to wait when the hour is full.
+- **What a 429 carries:** body `{"error":{"type":"rate_limit_error","message":"Rate limited. Please
+  try again later."}}`, `retry-after: 0`, and no rate-limit headers. So the limit can only be
+  measured from our own logs, and `Retry-After` gives no timing.
+- **Not documented by Anthropic.** The endpoint is undocumented (§1). Public reports of the same
+  429s, all without a stated limit: anthropics/claude-code#30930 (persistent 429 with
+  `retry-after: 0`) and #31637 (closed as not planned; commenters measured different limits and
+  saw a new access token get a fresh allowance, as we did at 20:22).
+- Timeline readings moved to every 3 minutes and the bar's ≥ 80 % interval on power to 3 minutes
+  (§2, §12), so nothing in Burnbar polls at 2 minutes any more.
