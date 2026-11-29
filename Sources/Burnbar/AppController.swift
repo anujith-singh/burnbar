@@ -108,11 +108,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Refresh policy
 
-    /// The menu bar's own schedule: on AC 5 min (2 min when the session is ≥ 80 %), on battery 15 min
+    /// The menu bar's own schedule: on AC 5 min (3 min when the session is ≥ 80 %), on battery 15 min
     /// (5 min when ≥ 80 %). Weekly usage deliberately has no effect.
     private var barInterval: TimeInterval {
         let hot = (usage?.session.percent ?? 0) >= 80
-        return onAC ? (hot ? 120 : 300) : (hot ? 300 : 900)
+        return onAC ? (hot ? 180 : 300) : (hot ? 300 : 900)
     }
 
     /// The timeline adds readings between the bar's own when its interval is shorter (every 3 minutes

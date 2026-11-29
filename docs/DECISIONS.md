@@ -30,7 +30,7 @@ they are recorded here so they aren't tried again.
 
 ## 2. Refresh policy
 
-- On power 5 min (2 min if session ≥ 80 %); on battery 15 min (5 min if ≥ 80 %). Weekly usage never
+- On power 5 min (3 min if session ≥ 80 %; 2 min until 29 Nov 2026, which alone is the endpoint's ~30 an hour, §13); on battery 15 min (5 min if ≥ 80 %). Weekly usage never
   affects the interval. The usage timeline (§12) can add readings in between; each one also updates
   the bar.
 - Paused while asleep, screen-locked (unless the timeline is on, §12), or the user session is
@@ -43,7 +43,7 @@ they are recorded here so they aren't tried again.
 - **Verified on real hardware** (from persisted logs): unplugging moved the interval from 300 to
   900 s and the next fetch to last + 15 min; replugging restored 300 s; lock/unlock and sleep/wake
   paused and resumed with one fetch 3–4 s later; idle display sleep paused.
-- **Not verified live:** the post-reset fetch, a real 429, the 2-minute interval at ≥ 80 %, and
+- **Not verified live:** the post-reset fetch, a real 429, the 3-minute interval at ≥ 80 %, and
   greying after a real failed fetch.
 - Logging is at `.notice` level: `.info` messages are kept in memory only and were lost before they
   could be read.
@@ -197,7 +197,7 @@ it inside a grey rounded square because it isn't made with Icon Composer (which 
 
 ## 11. Known gaps
 
-Not verified on real hardware or live: the post-reset fetch, a real HTTP 429, the 2-minute interval
+Not verified on real hardware or live: the post-reset fetch, a real HTTP 429, the 3-minute interval
 at ≥ 80 %, greying after a real failed fetch, notification delivery, and the end padding of the
 other-screens pill after the gap change in §6.6.
 
@@ -210,7 +210,7 @@ minute session usage jumped, how long it stayed flat, when it reset and how long
 |---|---|
 | **Timeline readings every 3 min by default; 3 or 5 min, or off** (menu › Timeline Readings, or the window's footer) | Every minute was the first default and hit the endpoint's rate limit (§13); every 2 minutes was 30 an hour, the limit itself, so the budget held back requests constantly. 3 min is 20 an hour, 8 under the budget, which leaves room for Refresh Now, wake and reset fetches, retries and relaunches. 5 min was considered as the default and rejected: on power the bar already reads every 5 min, so it would add detail only on battery or while locked. 10 min or slower was left out for the same reason. Stored 60 s and 120 s settings are migrated to 180 s. |
 | The bar keeps its own schedule (§2); the fetch interval is the shorter of the two, and every reading updates both | No reason to fetch twice. The menu and the window both say the bar's schedule is separate. |
-| Cost of 3-minute readings | ~480 calls a day (bar alone: 96–720), about 20 an hour against the endpoint's ~30. |
+| Cost of 3-minute readings | ~480 calls a day (bar alone: 96–480), about 20 an hour against the endpoint's ~30. |
 | Readings continue while the screen is locked when the timeline is on | Agents keep using the session while you're away. Sleep still pauses everything. |
 | Append-only CSV (`usage-log.csv`, UTC ISO-8601, one ~90-byte line per reading), 30 days | Rewriting a JSON history every minute would have meant ~1 MB per write. The CSV is readable as is. Compacted at launch and once a day. |
 | A change is placed at the first reading that shows it; readings > 150 s apart are a gap | With 60 s readings and ≤ 6 s timer tolerance, gaps mean asleep, offline or rate-limited. A change after a gap is shown as "between A and B", and gap time counts as neither active nor idle. |
