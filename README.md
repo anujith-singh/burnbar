@@ -30,8 +30,12 @@ hit the limit before it resets.
     first 12 h after a reset, the session thresholds apply instead.
 - **Forecast:** "At this rate you'll hit the limit ~Fri 9 PM", shown only when that's before the
   reset. Based on your recent usage (last hour for session, last 6 h for the week).
-- **Dropdown details:** exact reset times, weekly pace against an even-pace marker, per-model
-  weekly limits, which surfaces (Claude Code, chats, …) used the weekly limit, last update.
+- **Dropdown details:** exact reset times, an even-pace marker on the week bar, per-model weekly
+  limits, which surfaces (Claude Code, chats, …) used the weekly limit, last update.
+- **Ahead of pace:** when the week is at least 3 points ahead of an even pace (from 12 h after the
+  reset), the dropdown shows where you should be, "(Should be at 65%)", next to the week %, and
+  where you'll land, "Projected: 153% (at reset)", at your average rate since the reset. On or
+  under pace, neither appears.
 - **Usage timeline:** session usage minute by minute: the exact minute it jumped, how long it
   held, when it reset and how long it sat idle, as a chart and a table (Usage Timeline…, ⌘T). The
   menu shows the current session window as a small chart. Reads every 3 minutes by default

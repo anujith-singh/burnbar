@@ -6,13 +6,15 @@ struct PanelModel {
     struct Gauge {
         var title: String
         var subtitle: String
+        /// "(Should be at 65%)", just left of the percent; week only, and only when ahead of pace.
+        var ideal: String? = nil
         var percent: Double
         var level: Level?
         /// Even-pace position (0–100) drawn as a tick on the weekly bar.
         var marker: Double?
         var resetLine: String
-        var paceLine: String?
-        var paceLevel: Level?
+        var projectionLine: String?
+        var projectionLevel: Level?
         var warning: String?
     }
 
@@ -75,7 +77,7 @@ extension PanelModel {
 
             m.session = .init(title: "Session", subtitle: "5-hour window", percent: u.session.percent,
                               level: Risk.sessionLevel(u.session.percent), marker: nil,
-                              resetLine: resetLine(u.session), paceLine: nil, paceLevel: nil,
+                              resetLine: resetLine(u.session), projectionLine: nil, projectionLevel: nil,
                               warning: warning(.session, u.session))
 
             let window = Timeline.sessionWindow(reset: u.session.resetsAt, now: now)
@@ -92,17 +94,17 @@ extension PanelModel {
                     endLabel: open ? "resets \(TimelineChart.time(window.upperBound))" : "now")
             }
 
+            // The ideal and the projection appear together, only when the week is ahead of an even
+            // pace (DECISIONS §8); the even-pace tick on the bar is always there.
             let pace = Risk.weekPace(u.week, at: u.fetchedAt)
-            var paceLine: String
-            if let projected = pace.projectedAtReset, let even = pace.evenPaceNow {
-                let verdict = projected >= 100 ? "over the limit" : projected >= 80 ? "close to the limit" : "on track"
-                paceLine = "Pace ~\(Format.percent(min(projected, 999))) at reset (\(verdict)) · even \(Format.percent(even))"
-            } else {
-                paceLine = "Pace: too early to tell — first 12 h after reset"
+            var ideal: String?, projection: String?
+            if pace.showsIdeal(used: u.week.percent), let even = pace.evenPaceNow, let projected = pace.projectedAtReset {
+                ideal = "(Should be at \(Format.percent(even)))"
+                projection = "Projected: \(Format.percent(min(projected, 999))) (at reset)"
             }
-            m.week = .init(title: "Week", subtitle: "all models", percent: u.week.percent, level: pace.level,
-                           marker: pace.evenPaceNow, resetLine: resetLine(u.week), paceLine: paceLine,
-                           paceLevel: pace.projectedAtReset == nil ? nil : pace.level,
+            m.week = .init(title: "Week", subtitle: "all models", ideal: ideal, percent: u.week.percent, level: pace.level,
+                           marker: pace.evenPaceNow, resetLine: resetLine(u.week), projectionLine: projection,
+                           projectionLevel: projection == nil ? nil : pace.level,
                            warning: warning(.week, u.week))
 
             m.others = u.otherWeekly.map { o in
@@ -248,6 +250,9 @@ private struct GaugeView: View {
                 Text(gauge.title).font(.system(size: 13, weight: .semibold))
                 Text(gauge.subtitle).font(.system(size: 11)).foregroundStyle(.secondary)
                 Spacer()
+                if let ideal = gauge.ideal {
+                    Text(ideal).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+                }
                 Text(Format.percent(gauge.percent))
                     .font(.system(size: 13, weight: .semibold)).monospacedDigit()
                     .foregroundStyle(tint)
@@ -272,10 +277,10 @@ private struct GaugeView: View {
             .padding(.vertical, 2)
 
             Text(gauge.resetLine).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
-            if let pace = gauge.paceLine {
-                Text(pace)
+            if let projection = gauge.projectionLine {
+                Text(projection)
                     .font(.system(size: 11)).monospacedDigit()
-                    .foregroundStyle(gauge.paceLevel.map { stale ? Color.secondary : Color(nsColor: Palette.accent($0)) } ?? .secondary)
+                    .foregroundStyle(gauge.projectionLevel.map { stale ? Color.secondary : Color(nsColor: Palette.accent($0)) } ?? .secondary)
             }
             if let w = gauge.warning {
                 Label(w, systemImage: "flame.fill")

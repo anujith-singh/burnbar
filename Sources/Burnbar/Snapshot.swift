@@ -37,7 +37,7 @@ enum Snapshot {
         }
     }
 
-    /// The dropdown panel in three states, built by the real PanelModel.build.
+    /// The dropdown panel in four states, built by the real PanelModel.build.
     private static func panelSheet(appearance: NSAppearance, background: NSColor) -> NSBitmapImageRep {
         let now = Date()
         let sReset = UsageParser.roundToMinute(now.addingTimeInterval(3 * 3600 + 20 * 60))
@@ -53,8 +53,16 @@ enum Snapshot {
         let samples = stride(from: 5.0, through: 0, by: -1).map { h in
             Sample(t: now.addingTimeInterval(-h * 3600), s: 58 - h * 5.6, sReset: sReset, w: 71 - h * 2, wReset: wReset)
         }
+        // Ahead of pace: 88 % with 36 h left (even pace ~79 %), so the ideal and the projection show.
+        let ahead = Usage(session: usage.session, week: LimitWindow(percent: 88, resetsAt: wReset),
+                          otherWeekly: usage.otherWeekly, surfaces: usage.surfaces, fetchedAt: now)
+        let aheadSamples = samples.map { s in
+            Sample(t: s.t, s: s.s, sReset: s.sReset, w: s.w + 17, wReset: s.wReset)
+        }
         let inputs = [
             PanelInputs(usage: usage, samples: samples, lastError: nil, signedOutReason: nil, paused: false,
+                        nextFetchAt: now.addingTimeInterval(240), onAC: true),
+            PanelInputs(usage: ahead, samples: aheadSamples, lastError: nil, signedOutReason: nil, paused: false,
                         nextFetchAt: now.addingTimeInterval(240), onAC: true),
             PanelInputs(usage: Usage(session: usage.session, week: usage.week, otherWeekly: usage.otherWeekly,
                                      surfaces: usage.surfaces, fetchedAt: now.addingTimeInterval(-25 * 60)),

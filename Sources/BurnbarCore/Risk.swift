@@ -29,6 +29,17 @@ public enum Risk {
         public var projectedAtReset: Double?
         /// What usage would be now at a perfectly even pace (elapsed fraction × 100).
         public var evenPaceNow: Double?
+
+        /// How far ahead of the even pace, in percentage points, usage must be before the panel shows
+        /// "(Should be at X%)" and "Projected: Y% (at reset)". 3 points is about 5 h of an even week.
+        public static let idealThreshold: Double = 3
+
+        /// True once the pace is known (12 h after the reset) and `used` is at least `idealThreshold`
+        /// points ahead of the even pace. Compares unrounded values.
+        public func showsIdeal(used: Double) -> Bool {
+            guard projectedAtReset != nil, let even = evenPaceNow else { return false }
+            return used - even >= Self.idealThreshold
+        }
     }
 
     /// Weekly colour is by pace: projected usage at reset, from the average rate since the window

@@ -162,9 +162,9 @@ tuned colour by colour on real screens.
 
 ## 8. Dropdown
 
-- A SwiftUI panel (300 pt wide) inside the `NSMenu`: session and week gauges, exact reset times, a
-  pace line with an even-pace tick on the week bar, the warning line, other weekly limits, usage by
-  surface, and last updated / next check / on battery.
+- A SwiftUI panel (300 pt wide) inside the `NSMenu`: session and week gauges, exact reset times, an
+  even-pace tick on the week bar, the weekly ideal and projection when ahead of pace (below), the
+  warning line, other weekly limits, usage by surface, and last updated / next check / on battery.
 - The week bar used to be thicker than the session bar because the 10 pt even-pace tick stretched
   it; the bars are pinned to 6 pt and the tick is an overlay.
 - The "Notify Near Limits" hint is a small subtitle (macOS 14.4+) rather than part of the title,
@@ -173,6 +173,32 @@ tuned colour by colour on real screens.
 - Notifications fire at 80 % and 95 % (session and week), once per window. If the permission prompt
   is dismissed, macOS records it as denied; enable Burnbar in System Settings › Notifications.
 - Launch at Login is registered once, on the installed app's first run (`SMAppService`).
+
+### Week pace text (3 Dec 2026)
+
+Replaced the pace line under the week bar, "Pace ~153% at reset (over the limit) · even 65%" (and
+"Pace: too early to tell — first 12 h after reset" during warm-up), with two pieces:
+
+- **"(Should be at 65%)"** in the Week header, just left of the actual %, 11 pt secondary text.
+  65 = the even pace now (`evenPaceNow`).
+- **"Projected: 153% (at reset)"** below the reset line, capped at 999 %, coloured by the week's
+  pace level as the old line was. The "At this rate you'll hit the limit ~…" line stays below it.
+
+| Decision | Why |
+|---|---|
+| **Both appear only when the pace is known (≥ 12 h after the reset) and week % ≥ even pace + 3 points**, comparing unrounded values; otherwise neither (`Risk.WeekPace.showsIdeal`, `idealThreshold = 3`) | At or under the even pace there is nothing to act on, so the panel says nothing. In the first 12 h there is too little signal (§3), so "too early to tell" is gone rather than reworded. |
+| **3 points** | A week is 168 h, so one point of even pace is 1.68 h and 3 points is about 5 h: less than one heavy afternoon ahead is noise. It also keeps the two numbers visibly apart: "(Should be at 65%) 66%" never appears. |
+| **The projection uses the whole-week average; "At this rate" uses the recent burn rate** | They answer different questions. "Projected: X% (at reset)" is where the week lands if your usage since the reset continues, nights and weekends included: the same basis as the W colour (§3), so the number and the colour agree. "At this rate" is when the current burst (last 6 h) would hit the limit, shown only if before the reset. They can disagree, e.g. projected 92 % while a busy afternoon forecasts the limit on Friday evening; both are true. |
+| **The Session gets no ideal and no projection** | Session usage comes in bursts inside 5 hours, so an even pace across the window describes nobody's use. The week is the real budget: running out of a session costs a few hours' wait, running out of the week costs days. |
+| The even-pace tick on the week bar stays visible at all times, including the first 12 h | It's the quiet always-on reference; the text is the loud one. |
+
+Consequence: the W colour can be amber or red with no projection shown. Amber by pace (projected
+80–100 %) means you are under the even pace; red with no line means you are 0–3 points ahead, or
+95 % is used while you are under it.
+
+Checked on offscreen renders (`--snapshot`, Light and Dark, 88 % with 36 h left → "(Should be at
+79%)" and "Projected: 112% (at reset)"; 71 % with the same reset → neither). The real menu is
+covered in the PR's checklist.
 
 ## 9. App icon
 
