@@ -36,7 +36,8 @@ enum TimelineSettings {
 }
 
 enum TimelineRange: String, CaseIterable, Identifiable {
-    case session = "Session", today = "Today", day = "24 h", week = "7 days"
+    /// 30 days covers a billing month, and is all the log keeps (SampleStore).
+    case session = "Session", today = "Today", day = "24 h", week = "7 days", month = "30 days"
     var id: Self { self }
 }
 
@@ -50,10 +51,11 @@ final class TimelineModel: ObservableObject {
 
     init(store: SampleStore) { self.store = store }
 
-    /// Reads the last 8 days from the log (the longest range is 7 days, plus the reading before it).
+    /// Reads the last 31 days from the log (the longest range is 30 days, plus the reading before it,
+    /// where the log still has one).
     func reload() {
         now = Date()
-        samples = store.history(since: now.addingTimeInterval(-8 * 86400))
+        samples = store.history(since: now.addingTimeInterval(-31 * 86400))
         loaded = true
     }
 
@@ -75,6 +77,7 @@ final class TimelineModel: ObservableObject {
         case .today: Calendar.current.startOfDay(for: now)...now
         case .day: now.addingTimeInterval(-86400)...now
         case .week: now.addingTimeInterval(-7 * 86400)...now
+        case .month: now.addingTimeInterval(-30 * 86400)...now
         }
     }
 }
@@ -85,12 +88,16 @@ struct UsageTimelineView: View {
     // so the Command Line Tools can't build it. This is the storage `@State` would synthesise.
     private var _range = State(initialValue: TimelineRange.today)
     private var _hovered = State<Date?>(initialValue: nil)
+    /// The part of the range the chart is zoomed to; nil shows the whole range.
+    private var _zoom = State<ClosedRange<Date>?>(initialValue: nil)
     @AppStorage(TimelineSettings.enabledKey) private var recording = true
     @AppStorage(TimelineSettings.intervalKey) private var interval = 180
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let domain = model.domain(_range.wrappedValue)
+        let bounds = model.domain(_range.wrappedValue)
+        // Stats and the table follow the zoom, so they describe what the chart shows.
+        let domain = _zoom.wrappedValue.map { ChartZoom.clamp($0, to: bounds) } ?? bounds
         let timeline = Timeline.build(model.samples, from: domain.lowerBound, to: min(domain.upperBound, model.now),
                                       maxSpacing: TimelineSettings.gapLimit)
         VStack(alignment: .leading, spacing: 14) {
@@ -105,14 +112,22 @@ struct UsageTimelineView: View {
                 legend
             }
 
-            stats(timeline)
+            // "Session now" is always now, even when zoomed into the past.
+            stats(timeline, current: _zoom.wrappedValue == nil ? timeline.stretches.last
+                  : Timeline.build(model.samples, from: bounds.lowerBound, to: min(bounds.upperBound, model.now),
+                                   maxSpacing: TimelineSettings.gapLimit).stretches.last)
 
-            TimelineChart(timeline: timeline, domain: domain, hovered: _hovered.projectedValue)
-                .frame(height: 250)
-                .padding(.vertical, 10)
-                .padding(.horizontal, 12)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+            VStack(alignment: .leading, spacing: 6) {
+                zoomBar(domain)
+                TimelineChart(timeline: timeline, domain: domain, hovered: _hovered.projectedValue,
+                              bounds: bounds, zoom: _zoom.projectedValue)
+                    .frame(height: 250)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 12)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+            }
+            .onChange(of: _range.wrappedValue) { _zoom.wrappedValue = nil }
 
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("Stretches").font(.system(size: 12, weight: .semibold))
@@ -171,6 +186,25 @@ struct UsageTimelineView: View {
 
     // MARK: Pieces
 
+    /// How to zoom, or what the zoom shows and how to leave it.
+    private func zoomBar(_ domain: ClosedRange<Date>) -> some View {
+        HStack(spacing: 8) {
+            if _zoom.wrappedValue != nil {
+                Text("Showing \(TimelineChart.span(domain))").foregroundStyle(.primary).monospacedDigit()
+                Text("· scroll sideways to move · double-click to zoom out")
+                Spacer()
+                Button("Zoom Out") { _zoom.wrappedValue = nil }
+                    .controlSize(.small)
+            } else {
+                Text("Drag across the chart, or pinch, to zoom in")
+                Spacer()
+            }
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+        .frame(height: 18)
+    }
+
     private var legend: some View {
         HStack(spacing: 14) {
             HStack(spacing: 6) {
@@ -200,17 +234,16 @@ struct UsageTimelineView: View {
         .foregroundStyle(.secondary)
     }
 
-    private func stats(_ t: Timeline) -> some View {
+    private func stats(_ t: Timeline, current last: Stretch?) -> some View {
         let s = t.summary
-        let last = t.stretches.last
         let jump = s.biggestJump
         return HStack(alignment: .top, spacing: 12) {
             stat("Session now", last.map { Format.percent($0.percent) } ?? "–",
-                 last.map { $0.ongoing ? "flat for \(Format.duration($0.duration))" : "last read \(TimelineChart.time($0.end))" } ?? "no readings yet")
+                 last.map { $0.ongoing ? "flat for \(Format.duration($0.duration))" : "last read \(when($0.end))" } ?? "no readings yet")
             stat("Active", Format.duration(s.active), s.sessions == 1 ? "1 session" : "\(s.sessions) sessions")
             stat("Idle (0%)", Format.duration(s.idle), s.longestIdle > 0 ? "longest \(Format.duration(s.longestIdle))" : " ")
             stat("Biggest jump", jump.map { "+\(Int($0.amount.rounded()))" } ?? "–",
-                 jump.map { "at \(TimelineChart.time($0.at))" } ?? " ")
+                 jump.map { "at \(when($0.at))" } ?? " ")
         }
     }
 
@@ -237,12 +270,13 @@ struct UsageTimelineView: View {
         var isIdle: Bool
     }
 
+    /// "6:55 PM" today, otherwise "Sat 6:55 PM".
+    private func when(_ d: Date) -> String {
+        Calendar.current.isDate(d, inSameDayAs: model.now) ? TimelineChart.time(d)
+            : TimelineChart.formatter("EEEjmm").string(from: d)
+    }
+
     private func rows(_ t: Timeline) -> [Row] {
-        let cal = Calendar.current
-        func when(_ d: Date) -> String {
-            cal.isDate(d, inSameDayAs: model.now) ? TimelineChart.time(d)
-                : TimelineChart.formatter("EEEjmm").string(from: d)
-        }
         return t.stretches.reversed().map { s in
             var jump = "–"
             if let j = s.jump { jump = j < 0 ? "reset ↺" : "+\(Int(j.rounded()))" }

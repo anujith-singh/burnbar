@@ -96,6 +96,14 @@ public struct Timeline: Sendable, Equatable {
         var gaps: [Gap] = []
         var week: [WeekPoint] = []
 
+        // Before the first reading nothing is known: the log started later (a 30-day range on a new
+        // install), or the Mac was off. Without this the time was left blank, which read as no use.
+        if let first = used.first {
+            if first.t.timeIntervalSince(from) > maxSpacing { gaps.append(Gap(start: from, end: min(first.t, to))) }
+        } else if to > from {
+            gaps.append(Gap(start: from, end: to))
+        }
+
         func level(_ p: Double) -> Double { p.rounded() }
 
         for (i, s) in used.enumerated() {

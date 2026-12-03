@@ -42,11 +42,30 @@ private func minutes(from start: String, _ count: Int, sReset: String? = "2026-1
         var samples = minutes(from: "2026-11-28T01:00:00Z", 5) { _ in 10 }
         samples += minutes(from: "2026-11-28T07:00:00Z", 5) { _ in 30 }   // asleep 01:04 → 07:00
         let tl = Timeline.build(samples, from: at("2026-11-28T00:00:00Z"), to: at("2026-11-28T07:04:00Z"))
-        #expect(tl.gaps.map(\.start) == [at("2026-11-28T01:04:00Z")])
-        #expect(tl.gaps.map(\.end) == [at("2026-11-28T07:00:00Z")])
+        // 00:00 → 01:00 is before the first reading, so it's a gap too.
+        #expect(tl.gaps.map(\.start) == [at("2026-11-28T00:00:00Z"), at("2026-11-28T01:04:00Z")])
+        #expect(tl.gaps.map(\.end) == [at("2026-11-28T01:00:00Z"), at("2026-11-28T07:00:00Z")])
         #expect(tl.stretches[1].changedAfter == at("2026-11-28T01:04:00Z"))
         // Gap time is neither active nor idle.
         #expect(tl.summary.active == 4 * 60 + 4 * 60)
+    }
+
+    @Test func timeBeforeTheFirstReadingIsAGap() {
+        // A 30-day range when the log only started 2 days ago.
+        let samples = minutes(from: "2026-11-28T10:00:00Z", 5) { _ in 10 }
+        let tl = Timeline.build(samples, from: at("2026-11-01T10:00:00Z"), to: at("2026-11-28T10:04:00Z"))
+        #expect(tl.gaps.first == Timeline.Gap(start: at("2026-11-01T10:00:00Z"), end: at("2026-11-28T10:00:00Z")))
+        #expect(tl.gaps.count == 1)
+        #expect(tl.summary.active == 4 * 60)
+        // A first reading within the gap limit of the start is not a gap.
+        let close = Timeline.build(samples, from: at("2026-11-28T09:59:00Z"), to: at("2026-11-28T10:04:00Z"))
+        #expect(close.gaps.isEmpty)
+    }
+
+    @Test func noReadingsAtAllIsOneGap() {
+        let tl = Timeline.build([], from: at("2026-11-28T00:00:00Z"), to: at("2026-11-28T06:00:00Z"))
+        #expect(tl.gaps == [Timeline.Gap(start: at("2026-11-28T00:00:00Z"), end: at("2026-11-28T06:00:00Z"))])
+        #expect(tl.stretches.isEmpty)
     }
 
     @Test func levelAtTheStartComesFromTheReadingBefore() {

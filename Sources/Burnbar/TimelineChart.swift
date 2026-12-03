@@ -14,14 +14,30 @@ struct TimelineChart: View {
     var compact = false
     /// The time under the pointer (window only).
     var hovered: Binding<Date?> = .constant(nil)
+    /// The whole range, and the part of it zoomed to (window only). With both set, dragging across
+    /// the chart zooms to that stretch, pinching zooms about the pointer, a sideways scroll moves
+    /// along, and a double-click zooms out. `domain` is what's shown.
+    var bounds: ClosedRange<Date>? = nil
+    var zoom: Binding<ClosedRange<Date>?>? = nil
 
     @Environment(\.colorScheme) private var scheme
+    // Not `@State` (a macro the Command Line Tools can't build); see UsageTimelineView.
+    private var _drag = State<DragSpan?>(initialValue: nil)
+    private var _pinch = State<Pinch?>(initialValue: nil)
+    private var _scroll = State(initialValue: ScrollMonitor())
+
+    private struct DragSpan { var start: CGFloat; var end: CGFloat }
+    private struct Pinch { var view: ClosedRange<Date>; var anchor: Date }
+
+    private var zoomable: Bool { !compact && bounds != nil && zoom != nil }
 
     var body: some View {
         GeometryReader { geo in
+            let _ = (_scroll.wrappedValue.handler = zoomable
+                ? { [self] e in scrolled(e, size: geo.size, frame: geo.frame(in: .global)) } : nil)
             Canvas { ctx, size in draw(&ctx, size) }
                 .onContinuousHover(coordinateSpace: .local) { phase in
-                    guard !compact else { return }
+                    guard !compact, _drag.wrappedValue == nil else { return }
                     switch phase {
                     case .active(let p):
                         let f = layout(geo.size)
@@ -31,9 +47,87 @@ struct TimelineChart: View {
                         hovered.wrappedValue = nil
                     }
                 }
+                .gesture(dragToZoom(geo.size), including: zoomable ? .all : .subviews)
+                .simultaneousGesture(pinchToZoom(geo.size), including: zoomable ? .all : .subviews)
+                .simultaneousGesture(TapGesture(count: 2).onEnded { zoom?.wrappedValue = nil },
+                                     including: zoomable ? .all : .subviews)
+                .onAppear { if zoomable { _scroll.wrappedValue.start() } }
+                .onDisappear { _scroll.wrappedValue.stop() }
         }
         .accessibilityElement()
         .accessibilityLabel(accessibilitySummary)
+    }
+
+    // MARK: Zoom
+
+    /// Drag across the chart to zoom to that stretch; a drag inside a zoomed chart zooms further.
+    private func dragToZoom(_ size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .local)
+            .onChanged { v in
+                hovered.wrappedValue = nil
+                _drag.wrappedValue = DragSpan(start: v.startLocation.x, end: v.location.x)
+            }
+            .onEnded { v in
+                _drag.wrappedValue = nil
+                guard let zoom, let bounds else { return }
+                let f = layout(size)
+                let a = f.time(v.startLocation.x), b = f.time(v.location.x)
+                let picked = ChartZoom.clamp(min(a, b)...max(a, b), to: bounds)
+                zoom.wrappedValue = ChartZoom.coversAll(picked, of: bounds) ? nil : picked
+            }
+    }
+
+    /// Pinch to zoom about the point under the fingers; pinching all the way out ends the zoom.
+    private func pinchToZoom(_ size: CGSize) -> some Gesture {
+        MagnifyGesture()
+            .onChanged { v in
+                guard let zoom, let bounds else { return }
+                let start = _pinch.wrappedValue ?? Pinch(view: domain, anchor: layout(size).time(v.startLocation.x))
+                if _pinch.wrappedValue == nil { _pinch.wrappedValue = start }
+                let next = ChartZoom.scaled(start.view, by: v.magnification, around: start.anchor, within: bounds)
+                zoom.wrappedValue = ChartZoom.coversAll(next, of: bounds) ? nil : next
+            }
+            .onEnded { _ in _pinch.wrappedValue = nil }
+    }
+
+    /// A sideways two-finger scroll (or Shift-scroll with a mouse) over a zoomed chart moves along
+    /// the range. Returns true when it used the event. SwiftUI on macOS 14 has no scroll-wheel
+    /// handler outside a ScrollView, hence the event monitor.
+    private func scrolled(_ e: NSEvent, size: CGSize, frame: CGRect) -> Bool {
+        guard let zoom, let bounds, zoom.wrappedValue != nil,
+              e.window?.contentViewController is NSHostingController<UsageTimelineView>,
+              let content = e.window?.contentView,
+              frame.contains(content.convert(e.locationInWindow, from: nil)) else { return false }
+        let dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
+        guard dx != 0, abs(dx) > abs(dy) else { return false }
+        let points = e.hasPreciseScrollingDeltas ? dx : dx * 8
+        let span = domain.upperBound.timeIntervalSince(domain.lowerBound)
+        // Content follows the fingers: moving them right brings earlier time into view.
+        let seconds = -Double(points / max(1, layout(size).plot.width)) * span
+        zoom.wrappedValue = ChartZoom.panned(domain, by: seconds, within: bounds)
+        return true
+    }
+
+    /// Holds the scroll-wheel monitor; `handler` is replaced on every render so it sees the
+    /// current range and zoom.
+    @MainActor private final class ScrollMonitor {
+        var handler: ((NSEvent) -> Bool)?
+        private var monitor: Any?
+
+        func start() {
+            guard monitor == nil else { return }
+            // Local monitors run on the main thread.
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
+                nonisolated(unsafe) let event = e
+                let used = MainActor.assumeIsolated { self?.handler?(event) ?? false }
+                return used ? nil : e
+            }
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
     }
 
     // MARK: Geometry
@@ -114,16 +208,21 @@ struct TimelineChart: View {
         ctx.fill(Path(CGRect(x: f.plot.minX, y: f.plot.maxY, width: f.plot.width, height: 1)),
                  with: .color(ink(dark ? 0.15 : 0.12)))
 
-        // Session resets.
+        // Session resets. Over a week or a month they are close together, so a label is drawn only
+        // where it clears the previous one.
+        var labelledUpTo = -CGFloat.infinity
         for s in stretches where s.isReset && s.start >= domain.lowerBound {
             let x = f.x(s.start)
             var line = Path()
             line.move(to: CGPoint(x: x, y: f.plot.minY))
             line.addLine(to: CGPoint(x: x, y: f.plot.maxY))
             ctx.stroke(line, with: .color(ink(0.4)), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
-            if !compact {
+            if !compact && x > labelledUpTo {
                 let text = ctx.resolve(Text("reset \(Self.time(s.start))").font(.system(size: 10)).foregroundColor(ink(0.55)))
+                let end = x + 4 + text.measure(in: CGSize(width: 400, height: 40)).width
+                guard end <= f.plot.maxX else { continue }
                 ctx.draw(text, at: CGPoint(x: x + 4, y: f.plot.minY + 1), anchor: .topLeading)
+                labelledUpTo = end + 8
             }
         }
 
@@ -175,8 +274,10 @@ struct TimelineChart: View {
         }
 
         if !compact {
-            // Jump dots at the minute each rise was first seen.
-            for s in stretches where (s.jump ?? 0) > 0 && s.start >= domain.lowerBound {
+            // Jump dots at the minute each rise was first seen; left out once an hour is narrower
+            // than 3 pt (beyond about 9 days), where they would bury the line.
+            let hours = domain.upperBound.timeIntervalSince(domain.lowerBound) / 3600
+            for s in stretches where (s.jump ?? 0) > 0 && s.start >= domain.lowerBound && f.plot.width / hours >= 3 {
                 let c = CGPoint(x: f.x(s.start), y: f.y(s.percent))
                 ctx.fill(Path(ellipseIn: CGRect(x: c.x - 2.6, y: c.y - 2.6, width: 5.2, height: 5.2)), with: .color(accent))
             }
@@ -199,7 +300,18 @@ struct TimelineChart: View {
             ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(accent))
         }
 
+        if let d = _drag.wrappedValue { drawSelection(&ctx, f, d) }
         if !compact, let t = hovered.wrappedValue { drawHover(&ctx, f, at: t) }
+    }
+
+    /// The stretch being dragged across, with its times.
+    private func drawSelection(_ ctx: inout GraphicsContext, _ f: Frame, _ d: DragSpan) {
+        let lo = max(f.plot.minX, min(d.start, d.end)), hi = min(f.plot.maxX, max(d.start, d.end))
+        guard hi > lo else { return }
+        let r = CGRect(x: lo, y: f.plot.minY, width: hi - lo, height: f.plot.height)
+        ctx.fill(Path(r), with: .color(accent.opacity(0.12)))
+        ctx.stroke(Path(r), with: .color(accent.opacity(0.6)), lineWidth: 1)
+        label(&ctx, Self.span(f.time(lo)...f.time(hi)), in: r, at: CGPoint(x: r.midX, y: r.minY + 10), color: ink(0.75))
     }
 
     private func drawAxes(_ ctx: inout GraphicsContext, _ f: Frame) {
@@ -212,25 +324,37 @@ struct TimelineChart: View {
                 .foregroundColor(ink(0.4)))
             ctx.draw(text, at: CGPoint(x: f.plot.minX - 6, y: f.y(p)), anchor: .trailing)
         }
-        for tick in ticks() {
+        for tick in ticks(width: f.plot.width) {
             let x = f.x(tick.date)
             guard x >= f.plot.minX - 0.5, x <= f.plot.maxX + 0.5 else { continue }
             ctx.fill(Path(CGRect(x: x - 0.5, y: f.plot.maxY, width: 1, height: 4)), with: .color(ink(0.3)))
             let text = ctx.resolve(Text(tick.label).font(.system(size: 10).monospacedDigit()).foregroundColor(ink(0.55)))
+            // Skip a label that would run off the chart's right edge.
+            guard x + text.measure(in: CGSize(width: 400, height: 40)).width / 2 <= f.plot.maxX + 10 else { continue }
             ctx.draw(text, at: CGPoint(x: x, y: f.plot.maxY + 7), anchor: .top)
         }
     }
 
-    /// Hour ticks for short ranges, day ticks for a week; aligned to the local calendar.
-    private func ticks() -> [(date: Date, label: String)] {
+    /// Hour ticks for short spans, 6-hourly up to 2½ days, then day ticks, every 2, 3 or 7 days
+    /// when daily ones wouldn't fit `width`; aligned to the local calendar.
+    private func ticks(width: CGFloat) -> [(date: Date, label: String)] {
         let span = domain.upperBound.timeIntervalSince(domain.lowerBound)
         let cal = Calendar.current
-        let hours: Int = span <= 3 * 3600 ? 0 : span <= 7 * 3600 ? 1 : span <= 15 * 3600 ? 2 : span <= 30 * 3600 ? 3 : 24
+        let hours: Int = span <= 3 * 3600 ? 0 : span <= 7 * 3600 ? 1 : span <= 15 * 3600 ? 2
+            : span <= 30 * 3600 ? 3 : span <= 60 * 3600 ? 6 : 24
         var out: [(date: Date, label: String)] = []
         if hours == 24 {
+            // About 50 pt per label.
+            let days = span / 86400
+            let step = [1, 2, 3, 7].first { days / Double($0) * 50 <= width } ?? 7
+            let f = Self.formatter(step == 1 ? "EEEd" : "dMMM")
             var d = cal.startOfDay(for: domain.lowerBound)
+            var i = 0
             while d <= domain.upperBound {
-                if d >= domain.lowerBound { out.append((d, Self.formatter("EEEd").string(from: d))) }
+                if d >= domain.lowerBound {
+                    if i % step == 0 { out.append((d, f.string(from: d))) }
+                    i += 1
+                }
                 guard let next = cal.date(byAdding: .day, value: 1, to: d) else { break }
                 d = next
             }
@@ -258,8 +382,10 @@ struct TimelineChart: View {
 
         var lines: [String] = []
         let minute = Date(timeIntervalSince1970: (t.timeIntervalSince1970 / 60).rounded(.down) * 60)
+        let oneDay = Calendar.current.isDate(domain.lowerBound, inSameDayAs: domain.upperBound)
+        let heading = oneDay ? Self.time(minute) : Self.formatter("EEEdMMMjmm").string(from: minute)
         if let g = timeline.gaps.first(where: { $0.start <= t && t < $0.end }) {
-            lines = [Self.time(minute), "No readings \(Self.time(g.start))–\(Self.time(g.end))",
+            lines = [heading, "No readings \(Self.time(g.start))–\(Self.time(g.end))",
                      "Mac asleep, Burnbar not running,", "offline or rate-limited",
                      "Lasted \(Format.duration(g.duration))"]
         } else if let s = timeline.stretches.last(where: { $0.start <= t }) {
@@ -268,7 +394,7 @@ struct TimelineChart: View {
                      with: .color(dark ? Color(white: 0.16) : .white))
             ctx.stroke(Path(ellipseIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8)), with: .color(accent), lineWidth: 2)
             let week = timeline.week.last(where: { $0.t <= t })?.percent
-            lines.append(Self.time(minute))
+            lines.append(heading)
             lines.append("Session \(Format.percent(s.percent))" + (week.map { " · Week \(Format.percent($0))" } ?? ""))
             if let j = s.jump {
                 let verb = j < 0 ? "Reset" : "Jumped +\(Int(j.rounded()))"
@@ -322,9 +448,27 @@ struct TimelineChart: View {
 
     nonisolated static func time(_ d: Date) -> String { formatter("jmm").string(from: d) }
 
+    /// "Tue 2 Dec, 12:00 – 18:00", or "Tue 2 Dec, 12:00 – Wed 3 Dec, 18:00".
+    nonisolated static func span(_ r: ClosedRange<Date>) -> String {
+        let day = formatter("EEEdMMMjmm")
+        let end = Calendar.current.isDate(r.lowerBound, inSameDayAs: r.upperBound) ? time(r.upperBound) : day.string(from: r.upperBound)
+        return "\(day.string(from: r.lowerBound)) – \(end)"
+    }
+
+    /// Cached per template, locale and time zone: creating a DateFormatter costs about 0.1 ms, and
+    /// the table formats every stretch on each redraw (hover, pinch), which over 30 days was ~110 ms.
     nonisolated static func formatter(_ template: String) -> DateFormatter {
+        let key = "\(template)|\(Locale.current.identifier)|\(TimeZone.current.identifier)"
+        formattersLock.lock()
+        defer { formattersLock.unlock() }
+        if let f = formatters[key] { return f }
         let f = DateFormatter()
         f.setLocalizedDateFormatFromTemplate(template)
+        formatters[key] = f
         return f
     }
+
+    // DateFormatter is safe to use from any thread once configured; the lock guards the dictionary.
+    private static let formattersLock = NSLock()
+    nonisolated(unsafe) private static var formatters: [String: DateFormatter] = [:]
 }

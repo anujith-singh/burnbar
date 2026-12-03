@@ -37,8 +37,10 @@ hit the limit before it resets.
   where you'll land, "Projected: 153% (at reset)", at your average rate since the reset. On or
   under pace, neither appears.
 - **Usage timeline:** session usage minute by minute: the exact minute it jumped, how long it
-  held, when it reset and how long it sat idle, as a chart and a table (Usage Timeline…, ⌘T). The
-  menu shows the current session window as a small chart. Reads every 3 minutes by default
+  held, when it reset and how long it sat idle, as a chart and a table (Usage Timeline…, ⌘T), over
+  the session, today, 24 h, 7 days or 30 days (a billing month). Drag across the chart or pinch to
+  zoom in, scroll sideways to move, double-click to zoom out. The menu shows the current session
+  window as a small chart. Reads every 3 minutes by default
   (or every 5 minutes, or off); Anthropic's usage endpoint allows about 30 requests an hour.
 - **Battery-friendly refresh:** every 5 min on power and 15 min on battery (3 and 5 min when the
   session is at 80 % or more). Pauses while asleep or locked; countdowns tick locally.
