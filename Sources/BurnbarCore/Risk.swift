@@ -29,6 +29,17 @@ public enum Risk {
         public var projectedAtReset: Double?
         /// What usage would be now at a perfectly even pace (elapsed fraction × 100).
         public var evenPaceNow: Double?
+
+        /// How far ahead of the even pace, in percentage points, usage must be before the panel shows
+        /// "(Should be at X%)" and "Projected: Y% (at reset)". 3 points is about 5 h of an even week.
+        public static let idealThreshold: Double = 3
+
+        /// True once the pace is known (12 h after the reset) and `used` is at least `idealThreshold`
+        /// points ahead of the even pace. Compares unrounded values.
+        public func showsIdeal(used: Double) -> Bool {
+            guard projectedAtReset != nil, let even = evenPaceNow else { return false }
+            return used - even >= Self.idealThreshold
+        }
     }
 
     /// Weekly colour is by pace: projected usage at reset, from the average rate since the window
@@ -125,6 +136,14 @@ public enum Format {
         if d > 0 { return h > 0 ? "\(unit(d, "d")) \(unit(h, "h"))" : unit(d, "d") }
         if h > 0 { return m > 0 ? "\(unit(h, "h")) \(unit(m, "m"))" : unit(h, "h") }
         return unit(m, "m")
+    }
+
+    /// A length of time in the countdown style: "42 m", "2 h 8 m", "1 d 13 h"; "<1 m" under 30 s.
+    public static func duration(_ seconds: TimeInterval) -> String {
+        guard seconds.isFinite else { return "–" }
+        guard seconds >= 30 else { return "<1\u{202F}m" }
+        let zero = Date(timeIntervalSince1970: 0)
+        return countdown(to: zero.addingTimeInterval(seconds), from: zero)
     }
 
     public static func percent(_ p: Double) -> String {

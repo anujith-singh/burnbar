@@ -30,9 +30,19 @@ hit the limit before it resets.
     first 12 h after a reset, the session thresholds apply instead.
 - **Forecast:** "At this rate you'll hit the limit ~Fri 9 PM", shown only when that's before the
   reset. Based on your recent usage (last hour for session, last 6 h for the week).
-- **Dropdown details:** exact reset times, weekly pace against an even-pace marker, per-model
-  weekly limits, which surfaces (Claude Code, chats, …) used the weekly limit, last update.
-- **Battery-friendly refresh:** every 5 min on power and 15 min on battery (2 and 5 min when the
+- **Dropdown details:** exact reset times, an even-pace marker on the week bar, per-model weekly
+  limits, which surfaces (Claude Code, chats, …) used the weekly limit, last update.
+- **Ahead of pace:** when the week is at least 3 points ahead of an even pace (from 12 h after the
+  reset), the dropdown shows where you should be, "(Should be at 65%)", next to the week %, and
+  where you'll land, "Projected: 153% (at reset)", at your average rate since the reset. On or
+  under pace, neither appears.
+- **Usage timeline:** session usage minute by minute: the exact minute it jumped, how long it
+  held, when it reset and how long it sat idle, as a chart and a table (Usage Timeline…, ⌘T), over
+  the session, today, 24 h, 7 days or 30 days (a billing month). Drag across the chart or pinch to
+  zoom in, scroll sideways to move, double-click to zoom out. The menu shows the current session
+  window as a small chart. Reads every 3 minutes by default
+  (or every 5 minutes, or off); Anthropic's usage endpoint allows about 30 requests an hour.
+- **Battery-friendly refresh:** every 5 min on power and 15 min on battery (3 and 5 min when the
   session is at 80 % or more). Pauses while asleep or locked; countdowns tick locally.
 - **Honest when stale:** if a fetch fails, values stay but turn grey and the dropdown shows their
   real age.
@@ -113,8 +123,9 @@ Remove it from System Settings › General › Login Items if it's still listed.
 - Reads one Keychain item (Claude Code's sign-in) and talks to one host, `api.anthropic.com`. When
   that sign-in has expired it runs your installed `claude` command, which contacts Anthropic itself
   to renew it.
-- Stores the last 48 h of usage readings in `~/Library/Application Support/Burnbar/samples.json` to
-  estimate your burn rate, and its settings in `com.burnbar.Burnbar` preferences.
+- Stores 30 days of usage readings in `~/Library/Application Support/Burnbar/usage-log.csv` (one
+  line per reading) for the burn-rate estimate and the timeline, and its settings in
+  `com.burnbar.Burnbar` preferences.
 - No analytics, no telemetry, no other network access. The token is never logged.
 
 ## Customising

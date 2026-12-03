@@ -6,18 +6,31 @@ struct PanelModel {
     struct Gauge {
         var title: String
         var subtitle: String
+        /// "(Should be at 65%)", just left of the percent; week only, and only when ahead of pace.
+        var ideal: String? = nil
         var percent: Double
         var level: Level?
         /// Even-pace position (0–100) drawn as a tick on the weekly bar.
         var marker: Double?
         var resetLine: String
-        var paceLine: String?
-        var paceLevel: Level?
+        var projectionLine: String?
+        var projectionLevel: Level?
         var warning: String?
+    }
+
+    /// Minute-by-minute chart of the current 5-hour window, under the Session gauge.
+    struct SessionChart {
+        var timeline: Timeline
+        var domain: ClosedRange<Date>
+        /// "flat at 39% for 9 m".
+        var status: String
+        var startLabel: String
+        var endLabel: String
     }
 
     var banner: (title: String, body: String)?
     var session: Gauge?
+    var sessionChart: SessionChart?
     var week: Gauge?
     var others: [(name: String, detail: String)] = []
     var surfaces: String?
@@ -30,6 +43,8 @@ struct PanelModel {
 struct PanelInputs {
     var usage: Usage?
     var samples: [Sample]
+    /// Off when the user turned the timeline off.
+    var showSessionChart = true
     var lastError: String?
     var signedOutReason: String?
     var stale = false
@@ -62,20 +77,34 @@ extension PanelModel {
 
             m.session = .init(title: "Session", subtitle: "5-hour window", percent: u.session.percent,
                               level: Risk.sessionLevel(u.session.percent), marker: nil,
-                              resetLine: resetLine(u.session), paceLine: nil, paceLevel: nil,
+                              resetLine: resetLine(u.session), projectionLine: nil, projectionLevel: nil,
                               warning: warning(.session, u.session))
 
-            let pace = Risk.weekPace(u.week, at: u.fetchedAt)
-            var paceLine: String
-            if let projected = pace.projectedAtReset, let even = pace.evenPaceNow {
-                let verdict = projected >= 100 ? "over the limit" : projected >= 80 ? "close to the limit" : "on track"
-                paceLine = "Pace ~\(Format.percent(min(projected, 999))) at reset (\(verdict)) · even \(Format.percent(even))"
-            } else {
-                paceLine = "Pace: too early to tell — first 12 h after reset"
+            let window = Timeline.sessionWindow(reset: u.session.resetsAt, now: now)
+            let timeline = Timeline.build(samples, from: window.lowerBound, to: min(now, window.upperBound),
+                                          maxSpacing: TimelineSettings.gapLimit)
+            if i.showSessionChart, let last = timeline.stretches.last {
+                let open = window.upperBound > now
+                m.sessionChart = .init(
+                    timeline: timeline, domain: window,
+                    status: last.ongoing
+                        ? "\(last.isIdle ? "idle" : "flat at \(Format.percent(last.percent))") for \(Format.duration(last.duration))"
+                        : "no readings since \(TimelineChart.time(last.end))",
+                    startLabel: TimelineChart.time(window.lowerBound),
+                    endLabel: open ? "resets \(TimelineChart.time(window.upperBound))" : "now")
             }
-            m.week = .init(title: "Week", subtitle: "all models", percent: u.week.percent, level: pace.level,
-                           marker: pace.evenPaceNow, resetLine: resetLine(u.week), paceLine: paceLine,
-                           paceLevel: pace.projectedAtReset == nil ? nil : pace.level,
+
+            // The ideal and the projection appear together, only when the week is ahead of an even
+            // pace (DECISIONS §8); the even-pace tick on the bar is always there.
+            let pace = Risk.weekPace(u.week, at: u.fetchedAt)
+            var ideal: String?, projection: String?
+            if pace.showsIdeal(used: u.week.percent), let even = pace.evenPaceNow, let projected = pace.projectedAtReset {
+                ideal = "(Should be at \(Format.percent(even)))"
+                projection = "Projected: \(Format.percent(min(projected, 999))) (at reset)"
+            }
+            m.week = .init(title: "Week", subtitle: "all models", ideal: ideal, percent: u.week.percent, level: pace.level,
+                           marker: pace.evenPaceNow, resetLine: resetLine(u.week), projectionLine: projection,
+                           projectionLevel: projection == nil ? nil : pace.level,
                            warning: warning(.week, u.week))
 
             m.others = u.otherWeekly.map { o in
@@ -138,7 +167,12 @@ struct MenuPanel: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if let g = model.session { GaugeView(gauge: g, stale: model.stale) }
+            if let g = model.session {
+                VStack(alignment: .leading, spacing: 8) {
+                    GaugeView(gauge: g, stale: model.stale)
+                    if let c = model.sessionChart { SessionChartView(chart: c) }
+                }
+            }
             if let g = model.week { GaugeView(gauge: g, stale: model.stale) }
 
             if !model.others.isEmpty {
@@ -172,6 +206,35 @@ struct MenuPanel: View {
     }
 }
 
+/// The current session window, minute by minute (Usage Timeline… has the full view).
+private struct SessionChartView: View {
+    let chart: PanelModel.SessionChart
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("This session")
+                Spacer()
+                Text(chart.status).monospacedDigit()
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+
+            TimelineChart(timeline: chart.timeline, domain: chart.domain, compact: true)
+                .frame(height: 40)
+
+            HStack {
+                Text(chart.startLabel)
+                Spacer()
+                Text(chart.endLabel)
+            }
+            .font(.system(size: 10)).monospacedDigit()
+            .foregroundStyle(.tertiary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 private struct GaugeView: View {
     let gauge: PanelModel.Gauge
     let stale: Bool
@@ -187,6 +250,9 @@ private struct GaugeView: View {
                 Text(gauge.title).font(.system(size: 13, weight: .semibold))
                 Text(gauge.subtitle).font(.system(size: 11)).foregroundStyle(.secondary)
                 Spacer()
+                if let ideal = gauge.ideal {
+                    Text(ideal).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+                }
                 Text(Format.percent(gauge.percent))
                     .font(.system(size: 13, weight: .semibold)).monospacedDigit()
                     .foregroundStyle(tint)
@@ -211,10 +277,10 @@ private struct GaugeView: View {
             .padding(.vertical, 2)
 
             Text(gauge.resetLine).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
-            if let pace = gauge.paceLine {
-                Text(pace)
+            if let projection = gauge.projectionLine {
+                Text(projection)
                     .font(.system(size: 11)).monospacedDigit()
-                    .foregroundStyle(gauge.paceLevel.map { stale ? Color.secondary : Color(nsColor: Palette.accent($0)) } ?? .secondary)
+                    .foregroundStyle(gauge.projectionLevel.map { stale ? Color.secondary : Color(nsColor: Palette.accent($0)) } ?? .secondary)
             }
             if let w = gauge.warning {
                 Label(w, systemImage: "flame.fill")

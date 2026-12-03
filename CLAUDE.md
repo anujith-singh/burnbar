@@ -19,6 +19,11 @@ swift test -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/us
 
 - With only the Command Line Tools, the test command needs that plugin path (Swift Testing's macro
   plugin sits in a subfolder the build doesn't search). With full Xcode, `swift test` works.
+- Don't use `@State` (or `@Entry`, `@Animatable`): in the macOS 27 SDK they are SwiftUI macros whose
+  plugin ships only with Xcode, so the Command Line Tools build fails. Store the value as
+  `private var _x = State(initialValue: …)` and use `_x.wrappedValue` / `_x.projectedValue`, as
+  `UsageTimelineView` does. `@ObservedObject`, `@StateObject`, `@AppStorage` and `@Binding` are
+  plain property wrappers and are fine.
 - Use `/usr/bin/log`: zsh has a `log` builtin. App logs are `.notice` so they persist.
 - `--snapshot` accepts `-colour.day.background "#RRGGBB"` style arguments to preview colours
   without touching saved settings.

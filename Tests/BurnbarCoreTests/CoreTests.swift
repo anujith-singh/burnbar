@@ -89,6 +89,40 @@ private func fixture(_ name: String) throws -> Data {
     }
 }
 
+@Suite struct WeekIdeal {
+    let reset = iso("2026-11-21T05:00:00Z")
+    var start: Date { reset.addingTimeInterval(-7 * 86400) }
+
+    /// 3.5 days in, the even pace is exactly 50 %.
+    func shows(_ percent: Double, hoursIn: Double = 84) -> Bool {
+        let pace = Risk.weekPace(LimitWindow(percent: percent, resetsAt: reset), at: start.addingTimeInterval(hoursIn * 3600))
+        return pace.showsIdeal(used: percent)
+    }
+
+    @Test func evenPaceIsFiftyHalfwayThrough() {
+        let pace = Risk.weekPace(LimitWindow(percent: 53, resetsAt: reset), at: start.addingTimeInterval(84 * 3600))
+        #expect(pace.evenPaceNow == 50)
+    }
+
+    @Test func hiddenAt2point9PointsAhead() { #expect(!shows(52.9)) }
+    @Test func shownAtExactly3PointsAhead() { #expect(shows(53)) }
+    @Test func shownWellAhead() { #expect(shows(80)) }
+    @Test func hiddenUnderTheIdeal() { #expect(!shows(40)) }
+    @Test func hiddenAtTheIdeal() { #expect(!shows(50)) }
+
+    @Test func hiddenInTheFirst12Hours() {
+        // 6 h in the even pace is ~3.6 %, so 50 % is far ahead, but the pace isn't known yet.
+        #expect(!shows(50, hoursIn: 6))
+        #expect(!shows(50, hoursIn: 11.9))
+        #expect(shows(50, hoursIn: 12))
+    }
+
+    @Test func hiddenWithoutAResetTime() {
+        let pace = Risk.weekPace(LimitWindow(percent: 90, resetsAt: nil), at: reset)
+        #expect(!pace.showsIdeal(used: 90))
+    }
+}
+
 @Suite struct Forecasting {
     let reset = iso("2026-11-21T05:00:00Z")
     let sReset = iso("2026-11-19T17:40:00Z")
